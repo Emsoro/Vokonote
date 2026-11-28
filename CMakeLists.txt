@@ -72,6 +72,11 @@ option(USE_VCPKG_ORT "Link ONNX Runtime from vcpkg (static triplet)" OFF)
 if(USE_VCPKG_ORT)
     find_package(onnxruntime CONFIG REQUIRED)
     set(ORT_LIB onnxruntime::onnxruntime)
+    # vcpkg 的 onnxruntime::onnxruntime 是 INTERFACE 链接目标，不导出头文件路径；
+    # 从同包的 model_package 目标取安装根目录，补上我们代码用的扁平头文件目录。
+    get_target_property(ORT_INCLUDE_ROOT onnxruntime::model_package INTERFACE_INCLUDE_DIRECTORIES)
+    set(ORT_INCLUDES "${ORT_INCLUDE_ROOT}/onnxruntime"
+                     "${ORT_INCLUDE_ROOT}/onnxruntime/core/session")
 else()
     set(ORT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/onnxruntime")
     set(ORT_LIB "${ORT_DIR}/lib/onnxruntime.lib")
@@ -105,7 +110,9 @@ target_include_directories(Vokonote PRIVATE
     ${WUI_ROOT}/framework/src/render
     ${WUI_ROOT}/framework/src/platform
 )
-if(NOT USE_VCPKG_ORT)
+if(USE_VCPKG_ORT)
+    target_include_directories(Vokonote PRIVATE ${ORT_INCLUDES})
+else()
     target_include_directories(Vokonote PRIVATE ${ORT_DIR}/include)
 endif()
 target_link_libraries(Vokonote PRIVATE wui_render_d2d ${ORT_LIB} shcore)
@@ -162,7 +169,9 @@ add_executable(PipelineTest
     src/util.cpp
 )
 target_include_directories(PipelineTest PRIVATE src)
-if(NOT USE_VCPKG_ORT)
+if(USE_VCPKG_ORT)
+    target_include_directories(PipelineTest PRIVATE ${ORT_INCLUDES})
+else()
     target_include_directories(PipelineTest PRIVATE ${ORT_DIR}/include)
 endif()
 target_link_libraries(PipelineTest PRIVATE ${ORT_LIB} ole32)

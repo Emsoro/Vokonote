@@ -106,7 +106,7 @@ models/                    # 仅包含运行时真正用到的 8 个模型文件
 
 WAML 在 `resources/Vokonote.waml`，编译时由 `app.rc` 嵌入 exe；开发机上可用 `WUI_WAML_DIR` 指向松散文件来调试界面。本项目只用 CPU EP，不需要 `onnxruntime_providers_shared.dll`（仅在多执行provider共享代码时才会用到），因此不再分发。
 
-`Vokonote.exe` 与 `VokonoteDiag.exe` 均使用静态 CRT（`/MT`），不再依赖 `vcruntime140.dll` / `msvcp140.dll`。但 `onnxruntime.dll` 本身仍动态依赖 VC++ 运行库，目标机仍建议安装 **VC++ 2015–2022 x64** 运行库；要彻底去掉该依赖，需要改用静态版 ONNX Runtime（需从源码编译静态库）。
+所有目标均使用静态 CRT（`/MT`）；`VokonoteDiag.exe` 只依赖 `KERNEL32.DLL`。默认动态版仍带 `onnxruntime.dll`（该 DLL 依赖 VC++ 运行库），静态版（`.\build.ps1 -Clean -UseVcpkgOrt`）则把 CRT 和 ONNX Runtime 全部静态链接进 `Vokonote.exe`：产物无 `onnxruntime.dll`，也不依赖 `vcruntime140.dll` / `msvcp140.dll`（已用 `dumpbin /DEPENDENTS` 验证）。
 
 CMake 只复制运行时需要的文件；`source.spm` / `vocab.json` / `tokenizer.json` 等构建期输入保留在开发机的 `models/` 里，不随程序分发。以前用于验证的 `test_en.wav`、`test_zh.wav`、`test_ja.wav` 已清理。
 
