@@ -83,6 +83,17 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release
 ```
 
+### 用 vcpkg 静态链接 ONNX Runtime（可选）
+
+需要本机 vcpkg 包含 `onnxruntime` port（旧版 vcpkg 只有 `onnxruntime-gpu`，需先更新）且能联网下载源码：
+
+```powershell
+vcpkg install onnxruntime:x64-windows-static
+.\build.ps1 -Clean -UseVcpkgOrt -SelfTest
+```
+
+这会用 `x64-windows-static` 工具链设置 `-DUSE_VCPKG_ORT=ON`，从 vcpkg 取静态 ORT，产物不再带 `onnxruntime.dll`，exe 也不再依赖 VC++ 运行库。未安装该 port 时保持默认的 `deps/onnxruntime` 动态库方案，构建不受影响。
+
 产物在 `build/Release/`：
 
 ```

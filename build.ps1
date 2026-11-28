@@ -21,6 +21,8 @@ param(
     [string]$WuiRoot = 'D:\Cplusplus\Werfs',
     [string]$Generator = 'Visual Studio 17 2022',
     [string]$Platform = 'x64',
+    [string]$VcpkgRoot = $env:VCPKG_ROOT,
+    [switch]$UseVcpkgOrt,
     [switch]$Clean,
     [switch]$SelfTest,
     [switch]$Run
@@ -94,8 +96,23 @@ if (Test-Path -LiteralPath $cacheFile) {
     }
 }
 
+$cmakeArgs = @('-S', $root, '-B', $buildDir, '-G', $Generator, '-A', $Platform,
+               "-DWUI_ROOT:PATH=$WuiRoot")
+if ($UseVcpkgOrt) {
+    if ([string]::IsNullOrWhiteSpace($VcpkgRoot)) {
+        throw '使用 -UseVcpkgOrt 需要设置 VCPKG_ROOT 或传入 -VcpkgRoot。'
+    }
+    $toolchain = Join-Path $VcpkgRoot 'scripts/buildsystems/vcpkg.cmake'
+    if (-not (Test-Path -LiteralPath $toolchain)) {
+        throw "未找到 vcpkg 工具链：$toolchain"
+    }
+    $cmakeArgs += "-DCMAKE_TOOLCHAIN_FILE:FILEPATH=$toolchain"
+    $cmakeArgs += '-DVCPKG_TARGET_TRIPLET=x64-windows-static'
+    $cmakeArgs += '-DUSE_VCPKG_ORT=ON'
+    Write-Step "使用 vcpkg 静态 ONNX Runtime（$VcpkgRoot）"
+}
 Write-Step "配置 CMake（$Config / $Generator / $Platform）"
-& cmake -S $root -B $buildDir -G $Generator -A $Platform "-DWUI_ROOT:PATH=$WuiRoot"
+& cmake @cmakeArgs
 Assert-LastExit 'CMake 配置'
 
 Write-Step "编译 $Config"

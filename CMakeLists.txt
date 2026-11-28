@@ -64,10 +64,18 @@ add_library(wui_render_d2d STATIC ${WUI_ROOT}/framework/src/render/D2DRender.cpp
 target_link_libraries(wui_render_d2d PUBLIC wui_framework d2d1 dwrite windowscodecs ole32)
 
 # ---------------------------------------------------------------------------
-# ONNX Runtime (C API/C++ wrapper headers + import lib + DLL, vendored in deps/)
+# ONNX Runtime
+#   默认：deps/onnxruntime 里的 C API 头文件 + 导入库 + DLL（动态）
+#   -DUSE_VCPKG_ORT=ON：从 vcpkg 取静态 ONNX Runtime（x64-windows-static）
 # ---------------------------------------------------------------------------
-set(ORT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/onnxruntime")
-set(ORT_LIB "${ORT_DIR}/lib/onnxruntime.lib")
+option(USE_VCPKG_ORT "Link ONNX Runtime from vcpkg (static triplet)" OFF)
+if(USE_VCPKG_ORT)
+    find_package(onnxruntime CONFIG REQUIRED)
+    set(ORT_LIB onnxruntime::onnxruntime)
+else()
+    set(ORT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/onnxruntime")
+    set(ORT_LIB "${ORT_DIR}/lib/onnxruntime.lib")
+endif()
 
 # ---------------------------------------------------------------------------
 # Application
@@ -96,8 +104,10 @@ target_include_directories(Vokonote PRIVATE
     ${WUI_ROOT}/framework/src/waml
     ${WUI_ROOT}/framework/src/render
     ${WUI_ROOT}/framework/src/platform
-    ${ORT_DIR}/include
 )
+if(NOT USE_VCPKG_ORT)
+    target_include_directories(Vokonote PRIVATE ${ORT_DIR}/include)
+endif()
 target_link_libraries(Vokonote PRIVATE wui_render_d2d ${ORT_LIB} shcore)
 target_link_options(Vokonote PRIVATE
     "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/resources/app.manifest")
@@ -105,9 +115,11 @@ target_link_options(Vokonote PRIVATE
 set(OUT "$<TARGET_FILE_DIR:Vokonote>")
 # WAML 内嵌在 exe 资源里，不需要随程序分发。
 # CPU EP 不加载 onnxruntime_providers_shared.dll（只有多 EP 共享代码时才需要）。
-add_custom_command(TARGET Vokonote POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${ORT_DIR}/lib/onnxruntime.dll" "${OUT}")
+if(NOT USE_VCPKG_ORT)
+    add_custom_command(TARGET Vokonote POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${ORT_DIR}/lib/onnxruntime.dll" "${OUT}")
+endif()
 add_custom_command(TARGET Vokonote POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_CURRENT_SOURCE_DIR}/diag.ps1" "${OUT}")
@@ -149,11 +161,16 @@ add_executable(PipelineTest
     src/vad.cpp
     src/util.cpp
 )
-target_include_directories(PipelineTest PRIVATE src ${ORT_DIR}/include)
+target_include_directories(PipelineTest PRIVATE src)
+if(NOT USE_VCPKG_ORT)
+    target_include_directories(PipelineTest PRIVATE ${ORT_DIR}/include)
+endif()
 target_link_libraries(PipelineTest PRIVATE ${ORT_LIB} ole32)
-add_custom_command(TARGET PipelineTest POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${ORT_DIR}/lib/onnxruntime.dll" "$<TARGET_FILE_DIR:PipelineTest>")
+if(NOT USE_VCPKG_ORT)
+    add_custom_command(TARGET PipelineTest POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${ORT_DIR}/lib/onnxruntime.dll" "$<TARGET_FILE_DIR:PipelineTest>")
+endif()
 
 # 独立诊断程序：0xc0000142 发生在 DLL 初始化阶段，早于 Vokonote 的日志，
 # 需要这个控制台程序把系统信息、依赖加载结果和目标进程退出码写进日志。
