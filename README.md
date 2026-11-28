@@ -69,6 +69,15 @@ python tools/make_vocab.py        # 生成 source_vocab.tsv / target_vocab.tsv
 
 需要 Visual Studio 2022（C++ 工作负载）、CMake 3.25+。ONNX Runtime C++ 头文件/库/DLL 已放在 `deps/onnxruntime/`，无需额外安装。
 
+也可以直接用一键脚本（自动检查前置条件，支持 `-Clean` / `-SelfTest` / `-Run` / `-Config Debug`）：
+
+```powershell
+.\build.ps1                  # 配置 + 构建 Release
+.\build.ps1 -Clean -SelfTest # 完整重建并运行自检
+```
+
+等价的手动命令：
+
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release

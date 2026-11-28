@@ -1,0 +1,123 @@
+﻿<#
+.SYNOPSIS
+    Vokonote 一键构建脚本（CMake + Visual Studio 2022）。
+
+.EXAMPLE
+    .\build.ps1
+    配置并构建 Release 版本，产物在 build\Release\。
+
+.EXAMPLE
+    .\build.ps1 -Clean -SelfTest
+    清理后完整重建，并运行 Vokonote.exe --selftest 验证 WAML 与模型加载。
+
+.EXAMPLE
+    .\build.ps1 -Config Debug -Run
+    构建 Debug 版本并启动程序。
+#>
+[CmdletBinding()]
+param(
+    [ValidateSet('Debug', 'Release', 'RelWithDebInfo', 'MinSizeRel')]
+    [string]$Config = 'Release',
+    [string]$WuiRoot = 'D:\Cplusplus\Werfs',
+    [string]$Generator = 'Visual Studio 17 2022',
+    [string]$Platform = 'x64',
+    [switch]$Clean,
+    [switch]$SelfTest,
+    [switch]$Run
+)
+
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+
+$root = Split-Path -Parent $MyInvocation.MyCommand.Definition
+$buildDir = Join-Path $root 'build'
+$exeDir = Join-Path $buildDir $Config
+$exe = Join-Path $exeDir 'Vokonote.exe'
+
+function Write-Step([string]$message) {
+    Write-Host "`n==> $message" -ForegroundColor Cyan
+}
+
+function Assert-LastExit([string]$step) {
+    if ($LASTEXITCODE -ne 0) {
+        throw "$step 失败（退出码 $LASTEXITCODE）"
+    }
+}
+
+# ---------------------------------------------------------------------------
+# 前置检查
+# ---------------------------------------------------------------------------
+if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+    throw '未找到 cmake，请安装 CMake 3.25+ 并加入 PATH。'
+}
+
+if (-not (Test-Path -LiteralPath $WuiRoot)) {
+    throw "Werfs 框架目录不存在：$WuiRoot。请用 -WuiRoot 指定正确路径。"
+}
+
+# CMake 的 POST_BUILD 会复制这些文件；缺失会在编译时失败，提前给出提示。
+$requiredModels = @(
+    'models/SenseVoiceSmall-onnx/model_quant.onnx',
+    'models/SenseVoiceSmall-onnx/tokens.json',
+    'models/SenseVoiceSmall-onnx/am.mvn',
+    'models/silero-vad-onnx/silero_vad.onnx',
+    'models/opus-mt-en-zh-onnx/onnx/encoder_model.onnx',
+    'models/opus-mt-en-zh-onnx/onnx/decoder_model_merged.onnx',
+    'models/opus-mt-en-zh-onnx/source_vocab.tsv',
+    'models/opus-mt-en-zh-onnx/target_vocab.tsv',
+    'models/test_output.wav'
+)
+$missing = @($requiredModels | Where-Object { -not (Test-Path -LiteralPath (Join-Path $root $_)) })
+if ($missing.Count -gt 0) {
+    throw "缺少模型文件：`n  $($missing -join "`n  ")`n请按 README 获取 models/ 后重试。"
+}
+
+# ---------------------------------------------------------------------------
+# 配置 / 编译
+# ---------------------------------------------------------------------------
+if ($Clean -and (Test-Path -LiteralPath $buildDir)) {
+    Write-Step "清理 $buildDir"
+    Remove-Item -LiteralPath $buildDir -Recurse -Force
+}
+
+# 旧缓存（例如项目从 ChatRepo 改名前的 build 目录）会让 CMake 直接报错，自动清理。
+$cacheFile = Join-Path $buildDir 'CMakeCache.txt'
+if (Test-Path -LiteralPath $cacheFile) {
+    $homeLine = Select-String -LiteralPath $cacheFile -Pattern '^CMAKE_HOME_DIRECTORY:INTERNAL=' |
+                Select-Object -First 1
+    if ($homeLine) {
+        $cachedHome = $homeLine.Line.Split('=', 2)[1]
+        if ([System.IO.Path]::GetFullPath($cachedHome) -ne [System.IO.Path]::GetFullPath($root)) {
+            Write-Host "检测到旧 CMake 缓存（$cachedHome），自动清理 build 目录。" -ForegroundColor Yellow
+            Remove-Item -LiteralPath $buildDir -Recurse -Force
+        }
+    }
+}
+
+Write-Step "配置 CMake（$Config / $Generator / $Platform）"
+& cmake -S $root -B $buildDir -G $Generator -A $Platform "-DWUI_ROOT:PATH=$WuiRoot"
+Assert-LastExit 'CMake 配置'
+
+Write-Step "编译 $Config"
+& cmake --build $buildDir --config $Config
+Assert-LastExit '编译'
+
+if (-not (Test-Path -LiteralPath $exe)) {
+    throw "编译完成但未找到 $exe"
+}
+Write-Host "产物目录：$exeDir" -ForegroundColor Green
+
+# ---------------------------------------------------------------------------
+# 可选：自检 / 启动
+# ---------------------------------------------------------------------------
+if ($SelfTest) {
+    Write-Step '运行自检（--selftest）'
+    & $exe --selftest
+    Assert-LastExit '自检'
+    Write-Host "自检日志：$exeDir\vokonote.log" -ForegroundColor Green
+}
+
+if ($Run) {
+    Write-Step '启动 Vokonote'
+    Start-Process -FilePath $exe -WorkingDirectory $exeDir
+}
