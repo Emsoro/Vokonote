@@ -1,4 +1,4 @@
-# Vokonote — 离线同声传译 v1.0.0
+# Vokonote — 离线同声传译 v1.2.0
 
 基于 **Werfs UI 框架 + ONNX Runtime C++** 的离线英→中同声传译软件。
 
@@ -211,4 +211,12 @@ powershell -ExecutionPolicy Bypass -File .\diag.ps1 --selftest
 - SenseVoice / Silero VAD / opus-mt：各自模型许可，见魔搭社区仓库
 - kaldi-native-fbank：Apache-2.0（仅作特征对齐参考，未链接）
 
-**版本：v1.0.0**
+**版本：v1.2.0**
+
+### v1.2.0 更新
+
+- 界面按 WPF / TauriCPP 设计稿重构：深蓝 Hero + 荧光绿强调色、圆角卡片、平滑进度环、分段来源选择、结构化字幕列表
+- 深色/浅色面板按 1:1 比例分块；字幕列表可滚动
+- 支持两种构建：默认动态 DLL 版（快速迭代）与 `-UseVcpkgOrt` 静态版（CRT + ONNX Runtime 全部静态链接，单 exe 交付）
+- 新增启动诊断：`VokonoteDiag.exe` / `diag.ps1`，启动失败（如 0xc0000142）时可生成系统/DLL/退出码日志
+- 绑定错误写入 `vokonote.log`，便于反馈界面问题

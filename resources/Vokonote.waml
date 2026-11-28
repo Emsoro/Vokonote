@@ -83,7 +83,7 @@
       <Setter Property="Padding" Value="{StaticResource ToolPad}"/>
       <Setter Property="CornerRadius" Value="{StaticResource ButtonRadius}"/>
       <Setter Property="Margin" Value="4"/>
-      <Setter Property="Height" Value="42"/>
+      <Setter Property="Height" Value="36"/>
     </Style>
 
     <Style x:Key="Label" TargetType="TextBlock">
@@ -183,7 +183,7 @@
               </Border>
             </StackPanel>
 
-            <Grid Grid.Row="2" RowDefinitions="1*,1*" ColumnDefinitions="1*,1*" Margin="0,14,0,0"
+            <Grid Grid.Row="2" RowDefinitions="auto,auto" ColumnDefinitions="1*,1*" Margin="0,48,0,0"
                   VerticalAlignment="Center">
               <Button Grid.Row="0" Grid.Column="0" Content="清空字幕" Style="{StaticResource ToolButton}"
                       Command="{Binding ClearCommand}"/>

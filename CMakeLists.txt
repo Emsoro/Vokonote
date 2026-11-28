@@ -3,7 +3,7 @@
 # The Werfs framework is consumed as source; nothing is installed on the
 # customer machine except the produced folder (exe + DLLs + WAML + models).
 cmake_minimum_required(VERSION 3.25)
-project(Vokonote LANGUAGES CXX)
+project(Vokonote VERSION 1.2.0 LANGUAGES CXX)
 
 # 所有目标统一使用静态 CRT：exe 本身不再依赖 vcruntime140.dll / msvcp140.dll。
 # 注意 onnxruntime.dll 仍动态依赖 VC++ 运行库，目标机仍建议安装 VC++ 2015-2022 x64。

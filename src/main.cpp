@@ -131,5 +131,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     const int code = sample::RunSample(instance, options,
                                        std::static_pointer_cast<wui::RefObject>(vm));
     it::Log("main: RunSample returned " + std::to_string(code));
-    return code;
+    // Static ONNX Runtime keeps global state whose CRT destructor can crash the
+    // process on exit (0xC0000374). All work is finished here, so end the process
+    // directly instead of running global destructors.
+    ExitProcess(static_cast<UINT>(code));
 }
