@@ -57,14 +57,30 @@ bool ReadTextFile(const std::string& path, std::string& out) {
 void Log(const std::string& line) {
     static std::mutex mutex;
     std::lock_guard<std::mutex> guard(mutex);
-    const std::string path = JoinPath(ExeDirUtf8(), "vokonote.log");
-    FILE* file = nullptr;
-    if (_wfopen_s(&file, Utf8ToWide(path).c_str(), L"ab") == 0 && file != nullptr) {
+
+    // 客户机可能把程序装在 Program Files 等无写权限的目录，失败时回退到 %TEMP%。
+    const auto writeToFile = [&line](const std::wstring& path, bool fallback) -> bool {
+        FILE* file = nullptr;
+        if (_wfopen_s(&file, path.c_str(), L"ab") != 0 || file == nullptr) return false;
         SYSTEMTIME now{};
         GetLocalTime(&now);
+        if (fallback) {
+            std::fprintf(file, "[%02d:%02d:%02d.%03d] log: exe dir not writable, using temp\n",
+                         now.wHour, now.wMinute, now.wSecond, now.wMilliseconds);
+        }
         std::fprintf(file, "[%02d:%02d:%02d.%03d] %s\n", now.wHour, now.wMinute,
                      now.wSecond, now.wMilliseconds, line.c_str());
         std::fclose(file);
+        return true;
+    };
+
+    const std::wstring exePath = Utf8ToWide(JoinPath(ExeDirUtf8(), "vokonote.log"));
+    if (writeToFile(exePath, false)) return;
+
+    wchar_t temp[MAX_PATH]{};
+    const DWORD count = GetTempPathW(MAX_PATH, temp);
+    if (count > 0 && count < MAX_PATH) {
+        writeToFile(std::wstring(temp) + L"vokonote.log", true);
     }
 }
 

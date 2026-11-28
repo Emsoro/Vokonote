@@ -6,18 +6,69 @@
 
 #include <windows.h>
 #include <shellscalingapi.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <memory>
+
+namespace {
+
+std::string CurrentDirUtf8() {
+    wchar_t buffer[MAX_PATH]{};
+    const DWORD count = GetCurrentDirectoryW(MAX_PATH, buffer);
+    return it::WideToUtf8(std::wstring(buffer, count));
+}
+
+std::string OsVersionUtf8() {
+    using RtlGetVersionFn = LONG(WINAPI*)(RTL_OSVERSIONINFOW*);
+    auto fn = reinterpret_cast<RtlGetVersionFn>(
+        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"));
+    if (fn == nullptr) return "unknown";
+    RTL_OSVERSIONINFOW info{};
+    info.dwOSVersionInfoSize = sizeof(info);
+    if (fn(&info) != 0) return "unknown";
+    char buffer[96];
+    std::snprintf(buffer, sizeof(buffer), "%lu.%lu build %lu", info.dwMajorVersion,
+                  info.dwMinorVersion, info.dwBuildNumber);
+    return buffer;
+}
+
+std::string LoadedModulesUtf8() {
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return "snapshot failed";
+    MODULEENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    std::string result;
+    if (Module32FirstW(snapshot, &entry)) {
+        do {
+            if (!result.empty()) result += ", ";
+            result += it::WideToUtf8(entry.szModule);
+        } while (Module32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    return result;
+}
+
+} // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     // Must be set before GetDpiForSystem(), otherwise it reports a virtualised
     // 96 and the window would be created twice as large as the screen.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     it::Log("main: starting");
+    it::Log("main: pid=" + std::to_string(GetCurrentProcessId()));
+    it::Log("main: exeDir=" + it::ExeDirUtf8());
+    it::Log("main: cwd=" + CurrentDirUtf8());
+    it::Log("main: os=" + OsVersionUtf8());
+    it::Log("main: cmdline=" + it::WideToUtf8(GetCommandLineW()));
+    it::Log("main: modules(start)=" + LoadedModulesUtf8());
+
     const bool selfTest = std::wstring(GetCommandLineW()).find(L"--selftest") !=
                           std::wstring::npos;
     auto vm = std::make_shared<app::VokonoteVm>(!selfTest);
+    it::Log("main: VM constructed");
+    it::Log("main: modules(after VM)=" + LoadedModulesUtf8());
 
     sample::HostOptions options;
     // WAML 已作为 WAML_DOC#1 资源编译进 exe，交付时无需附带 .waml 文件。

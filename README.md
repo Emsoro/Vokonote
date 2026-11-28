@@ -87,6 +87,7 @@ cmake --build build --config Release
 
 ```
 Vokonote.exe               # WAML 已作为 WAML_DOC 资源内嵌，无需附带 .waml
+VokonoteDiag.exe           # 启动失败诊断工具（控制台程序）
 onnxruntime.dll
 models/                    # 仅包含运行时真正用到的 8 个模型文件 + test_output.wav
 ```
@@ -145,12 +146,29 @@ cd build\Release
 
 | 现象 | 处理 |
 |---|---|
-| 状态显示“模型加载失败” | 检查 `models/` 三个目录是否完整；查看 `vokonote.log` |
+| 状态显示“模型加载失败” | 检查 `models/` 三个目录是否完整；查看 `vokonote.log`（exe 目录不可写时在 `%TEMP%`） |
 | 启动后窗口先出现、模型稍后就绪 | 正常：模型在后台线程加载（窗口约 0.2 s 出现，模型约 3 s 就绪） |
 | `--selftest` 需要几秒 | 正常：自检同步加载模型后退出 |
 | “系统声音”启动失败 | 该设备不支持 WASAPI Loopback；改用麦克风或两者混合 |
 | 翻译为空 | 确认 `source_vocab.tsv` / `target_vocab.tsv` 存在（方式 B 需运行 `make_vocab.py`） |
 | 字幕没有滚到最新 | 确认 WAML 中 `AutoScroll="ToEnd"` 未被改动 |
+
+### 启动报 0xc0000142（应用程序无法正常启动）
+
+该错误发生在 DLL 加载/初始化阶段，早于主程序 `wWinMain`，因此 `vokonote.log` 可能根本没有内容。请让客户在 exe 同目录运行诊断工具：
+
+```powershell
+.\VokonoteDiag.exe --selftest
+```
+
+它会生成 `vokonote_diag.log`（exe 目录不可写时改写到 `%TEMP%`），记录：
+
+- 系统版本 / 架构、exe 目录、工作目录、命令行、已加载模块
+- `Vokonote.exe`、`onnxruntime.dll`、模型文件是否齐全
+- `vcruntime140.dll`、`vcruntime140_1.dll`、`msvcp140.dll`、`ucrtbase.dll`、`onnxruntime.dll` 的加载结果和错误码
+- `Vokonote.exe` 的退出码（0xc0000142 会附带原因提示）
+
+把该日志发回即可定位。常见原因是目标机器缺少 **VC++ 2015–2022 x64 运行库**，或目录中混入了不兼容/残留的 DLL。
 
 ---
 

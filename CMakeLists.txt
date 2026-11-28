@@ -147,3 +147,7 @@ target_link_libraries(PipelineTest PRIVATE ${ORT_LIB} ole32)
 add_custom_command(TARGET PipelineTest POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${ORT_DIR}/lib/onnxruntime.dll" "$<TARGET_FILE_DIR:PipelineTest>")
+
+# 独立诊断程序：0xc0000142 发生在 DLL 初始化阶段，早于 Vokonote 的日志，
+# 需要这个控制台程序把系统信息、依赖加载结果和目标进程退出码写进日志。
+add_executable(VokonoteDiag tools/Diag.cpp)
