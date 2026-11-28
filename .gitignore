@@ -1,32 +1,12 @@
-# Prerequisites
-*.d
+# 模型文件体积大，不入库；按 README 从网盘或魔搭社区获取
+models/
 
-# Compiled Object files
-*.slo
-*.lo
-*.o
-*.obj
+# 构建产物
+build/
 
-# Precompiled Headers
-*.gch
-*.pch
+# 运行日志等临时文件
+*.log
 
-# Compiled Dynamic libraries
-*.so
-*.dylib
-*.dll
-
-# Fortran module files
-*.mod
-*.smod
-
-# Compiled Static libraries
-*.lai
-*.la
-*.a
-*.lib
-
-# Executables
-*.exe
-*.out
-*.app
+# Python 缓存
+__pycache__/
+*.pyc

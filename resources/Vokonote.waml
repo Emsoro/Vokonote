@@ -1,0 +1,72 @@
+<?waml version="0.1"?>
+<!-- Vokonote offline simultaneous interpreter. All bindings resolve on the C++ ViewModel. -->
+<Page Background="AppBackground" Padding="0">
+  <Grid RowDefinitions="auto,auto,1*,auto" RowSpacing="12" Padding="20">
+
+    <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="14"
+                VerticalAlignment="Center">
+      <TextBlock Text="{Binding Heading}" FontSize="24" FontWeight="SemiBold"
+                 Foreground="TextPrimary"/>
+      <TextBlock Text="{Binding Status}" FontSize="13" Foreground="TextSecondary"
+                 VerticalAlignment="Center"/>
+    </StackPanel>
+
+    <Border Grid.Row="1" Background="CardBackground" BorderBrush="CardBorder"
+            BorderThickness="1" CornerRadius="8" Padding="12">
+      <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+        <TextBlock Text="音频来源" FontSize="13" Foreground="TextSecondary"
+                   VerticalAlignment="Center"/>
+        <ComboBox Items="麦克风;系统声音;两者混合" Width="150"
+                  SelectedIndex="{Binding AudioSourceIndex, Mode=TwoWay}"/>
+        <Button Content="开始监听" Command="{Binding StartCommand}"
+                IsEnabled="{Binding CanStart}" Background="#39FF14" Foreground="#062A00"
+                FontWeight="SemiBold" Padding="14,6,14,6"/>
+        <Button Content="停止" Command="{Binding StopCommand}"
+                IsEnabled="{Binding CanStop}" Background="#E5484D" Foreground="#FFFFFF"
+                FontWeight="SemiBold" Padding="16,6,16,6"/>
+        <Button Content="清空" Command="{Binding ClearCommand}"
+                Background="#E8E8E8" Foreground="#222222"/>
+        <Button Content="测试音频" Command="{Binding TestAudioCommand}"
+                Background="#E8E8E8" Foreground="#222222"/>
+        <Button Content="导出" Command="{Binding ExportCommand}"
+                Background="#E8E8E8" Foreground="#222222"/>
+        <CheckBox Content="自动翻译" IsChecked="{Binding AutoTranslateEnabled}"
+                  Background="#E8E8E8" Foreground="#222222" CheckColor="#4A4A4A"
+                  VerticalAlignment="Center"/>
+      </StackPanel>
+    </Border>
+
+    <!-- One full-width caption pane: English first, Chinese on the next line. -->
+    <Border Grid.Row="2" Background="CardBackground" BorderBrush="CardBorder"
+            BorderThickness="1" CornerRadius="8" Padding="14">
+      <Grid RowDefinitions="auto,1*" RowSpacing="8">
+        <TextBlock Grid.Row="0" Text="实时字幕 · English → 中文"
+                   FontSize="15" FontWeight="SemiBold" Foreground="TextPrimary"/>
+        <TextBox Grid.Row="1" Text="{Binding CaptionText, Mode=OneWay}"
+                 AcceptsReturn="True" TextWrapping="Wrap" AutoScroll="ToEnd"
+                 FontSize="15" Foreground="TextPrimary" Padding="10"/>
+      </Grid>
+    </Border>
+
+    <Border Grid.Row="3" Background="CardBackground" BorderBrush="CardBorder"
+            BorderThickness="1" CornerRadius="8" Padding="10">
+      <StackPanel Orientation="Vertical" Spacing="4">
+        <StackPanel Orientation="Horizontal" Spacing="12">
+          <TextBlock Text="{Binding LevelText}" FontSize="12" Foreground="TextPrimary"
+                     VerticalAlignment="Center"/>
+          <ProgressBar Value="{Binding Level}" Width="220" Height="10"
+                       Foreground="#CFCFCF"/>
+          <TextBlock Text="{Binding VadStatus}" FontSize="12" Foreground="TextPrimary"
+                     VerticalAlignment="Center"/>
+          <TextBlock Text="{Binding SegmentCount, StringFormat='切句: {0}'}"
+                     FontSize="12" Foreground="TextSecondary" VerticalAlignment="Center"/>
+        </StackPanel>
+        <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="TextSecondary"
+                   TextWrapping="Wrap"/>
+        <TextBlock Text="离线运行 · 模型来自魔搭社区 · 音频来源：麦克风 / 系统声音 / 两者混合"
+                   FontSize="11" Foreground="TextSecondary" TextWrapping="Wrap"/>
+      </StackPanel>
+    </Border>
+
+  </Grid>
+</Page>

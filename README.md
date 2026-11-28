@@ -1,0 +1,165 @@
+# Vokonote — 离线同声传译 v1.0.0
+
+基于 **Werfs UI 框架 + ONNX Runtime C++** 的离线英→中同声传译软件。
+
+- 客户机**无需安装 Python / torch / transformers**，不联网
+- 语音识别：**SenseVoice-Small ONNX**（量化版）
+- 切句：**Silero VAD ONNX**
+- 翻译：**opus-mt-en-zh ONNX**
+- 音频来源：**麦克风 / 系统声音（WASAPI Loopback）/ 两者混合**
+- UI：WAML 声明式界面 + C++20 MVVM，自绘、高 DPI
+- 源码：https://gitee.com/masonwu21/Vokonote.git （`models/`、`build/` 与日志不入库，模型按下方方式获取）
+
+---
+
+## 1. 获取模型
+
+### 方式 A：网盘（推荐，开箱即用）
+
+通过网盘分享的 `models` 文件夹下载后，把整个目录放到项目根目录，覆盖现有的 `models/`：
+
+```
+链接: https://pan.baidu.com/s/1W9Sv--jOR3XLIEplTbEXyA?pwd=66x9
+提取码: 66x9
+```
+
+网盘包里已经包含生成好的 `source_vocab.tsv` / `target_vocab.tsv`，**不需要再运行任何模型转换脚本**。
+
+解压后应看到：
+
+```
+models/
+  SenseVoiceSmall-onnx/
+    model_quant.onnx
+    tokens.json
+    am.mvn
+  silero-vad-onnx/
+    silero_vad.onnx
+  opus-mt-en-zh-onnx/
+    onnx/encoder_model.onnx
+    onnx/decoder_model_merged.onnx
+    source_vocab.tsv
+    target_vocab.tsv
+  test_output.wav          # 仅用于“测试音频”按钮
+```
+
+### 方式 B：从魔搭社区下载并生成词表
+
+需要 Python 3.8+ 和 `modelscope`、`sentencepiece`：
+
+```powershell
+python -m pip install modelscope sentencepiece
+python tools/fetch_models.py      # 从 ModelScope 下载三个 ONNX 模型到 models/
+python tools/make_vocab.py        # 生成 source_vocab.tsv / target_vocab.tsv
+```
+
+> `tools/fetch_models.py` 是**唯一**的模型下载脚本；`tools/make_vocab.py` 只在方式 B 需要，用于把 SentencePiece 词表展平成 C++ 直接读取的 TSV。
+
+模型来源（魔搭社区）：
+
+| 用途 | 仓库 |
+|---|---|
+| 语音识别 | `iic/SenseVoiceSmall-onnx` |
+| VAD | `manyeyes/silero-vad-onnx` |
+| 翻译 | `Xenova/opus-mt-en-zh` |
+
+---
+
+## 2. 构建
+
+需要 Visual Studio 2022（C++ 工作负载）、CMake 3.25+。ONNX Runtime C++ 头文件/库/DLL 已放在 `deps/onnxruntime/`，无需额外安装。
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release
+```
+
+产物在 `build/Release/`：
+
+```
+Vokonote.exe
+Vokonote.waml
+onnxruntime.dll
+onnxruntime_providers_shared.dll
+models/                    # 仅包含运行时真正用到的 8 个模型文件 + test_output.wav
+```
+
+CMake 只复制运行时需要的文件；`source.spm` / `vocab.json` / `tokenizer.json` 等构建期输入保留在开发机的 `models/` 里，不随程序分发。以前用于验证的 `test_en.wav`、`test_zh.wav`、`test_ja.wav` 已清理。
+
+---
+
+## 3. 运行与部署
+
+开发机：
+
+```powershell
+cd build\Release
+.\Vokonote.exe
+.\Vokonote.exe --selftest     # 无窗口自检：编译 WAML、同步加载模型、画一帧
+```
+
+**客户机部署**：复制整个 `build/Release/` 目录，双击 `Vokonote.exe`。无需 Python、pip、网络或环境变量。
+
+### 界面说明
+
+- 顶部一行按钮：
+  - **开始监听**（荧光绿）与**停止**（偏红）互斥：一个可用时另一个禁用
+  - 清空 / 测试音频 / 导出：普通灰白控件
+  - 自动翻译：勾选框颜色可通过 WAML 的 `CheckColor` 设置（本项目为深灰）
+- 音频来源下拉框：麦克风 / 系统声音 / 两者混合（切换时自动重建采集流）
+- 字幕区：多行 `TextBox`，英文原文一行、中文译文换行跟在下面，`AutoScroll="ToEnd"` 自动滚到最新，滚动条同步跟随
+- 底部状态区：输入电平条（浅灰）、VAD 状态（静音 / 检测到语音）、切句计数、延迟信息
+- **导出**：把字幕与英文原文写入 exe 同目录的 `字幕导出_yyyyMMdd_HHmmss.txt`
+- **测试音频**：用 `models/test_output.wav`（由 `output.aac` 转成 16 kHz WAV）走完整 VAD→ASR→翻译→UI 链路，无需麦克风即可验证
+
+### 行为约定
+
+- 英文句子 → 显示英文原文 + 中文译文
+- 中文句子 → 只显示一行中文，不重复“翻译”
+- 日文 / 韩文 / 粤语等误识别片段 → 直接丢弃，不上屏
+
+---
+
+## 4. 开发机自检工具
+
+```powershell
+.\build\Release\PipelineTest.exe models models\test_output.wav                 # VAD + ASR + 翻译
+.\build\Release\PipelineTest.exe --engine-file models\test_output.wav          # 完整 Engine 回调链路
+.\build\Release\PipelineTest.exe --audio-test micro / system / both            # 三种音频来源
+```
+
+`vokonote.log` 写在 exe 同目录，记录模型加载、VAD 切句和跳过的片段。
+
+---
+
+## 5. 常见问题
+
+| 现象 | 处理 |
+|---|---|
+| 状态显示“模型加载失败” | 检查 `models/` 三个目录是否完整；查看 `vokonote.log` |
+| 启动后窗口先出现、模型稍后就绪 | 正常：模型在后台线程加载（窗口约 0.2 s 出现，模型约 3 s 就绪） |
+| `--selftest` 需要几秒 | 正常：自检同步加载模型后退出 |
+| “系统声音”启动失败 | 该设备不支持 WASAPI Loopback；改用麦克风或两者混合 |
+| 翻译为空 | 确认 `source_vocab.tsv` / `target_vocab.tsv` 存在（方式 B 需运行 `make_vocab.py`） |
+| 字幕没有滚到最新 | 确认 WAML 中 `AutoScroll="ToEnd"` 未被改动 |
+
+---
+
+## 6. Werfs 框架改动
+
+本项目使用了 `D:\Cplusplus\Werfs`，并在框架里做了三处通用修复/增强：
+
+1. `Grid::Arrange`：star 行列在父容器给的空间小于测量值时也能收缩，避免多行 TextBox 顶掉底部状态栏
+2. `TextBox::OnPaint`：`AutoScroll=ToEnd` 时文字与滚动条滑块使用同一 `scrollOffset_`，保持同步
+3. `CheckBox`：新增 `CheckColor` 属性，可单独设置勾选框颜色（默认仍为主题 Accent）
+
+---
+
+## 7. 许可
+
+- Werfs UI 框架：MIT
+- ONNX Runtime：MIT
+- SenseVoice / Silero VAD / opus-mt：各自模型许可，见魔搭社区仓库
+- kaldi-native-fbank：Apache-2.0（仅作特征对齐参考，未链接）
+
+**版本：v1.0.0**

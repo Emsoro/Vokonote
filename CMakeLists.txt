@@ -1,0 +1,152 @@
+# SPDX-License-Identifier: MIT
+# Offline simultaneous interpreter — pure C++ runtime.
+# The Werfs framework is consumed as source; nothing is installed on the
+# customer machine except the produced folder (exe + DLLs + WAML + models).
+cmake_minimum_required(VERSION 3.25)
+project(Vokonote LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(MSVC)
+    add_compile_options(/W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus /Zc:preprocessor)
+    add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+
+set(WUI_ROOT "D:/Cplusplus/Werfs" CACHE PATH "Root of the Werfs UI framework")
+
+# ---------------------------------------------------------------------------
+# Werfs framework (same source list as the framework's own CMakeLists.txt)
+# ---------------------------------------------------------------------------
+set(FRAMEWORK_SRC
+    framework/src/core/Core.cpp
+    framework/src/core/Widget.cpp
+    framework/src/core/Types.cpp
+    framework/src/core/Controls.cpp
+    framework/src/core/Chart.cpp
+    framework/src/core/ChartData.cpp
+    framework/src/core/Overlay.cpp
+    framework/src/core/Animation.cpp
+    framework/src/core/VisualStates.cpp
+    framework/src/core/TextInput.cpp
+    framework/src/mvvm/Binding.cpp
+    framework/src/mvvm/Converters.cpp
+    framework/src/waml/Diagnostics.cpp
+    framework/src/waml/Parser.cpp
+    framework/src/waml/StyleTriggers.cpp
+    framework/src/render/SoftwareRender.cpp
+    framework/src/platform/Resources.cpp
+    framework/src/platform/FileDialogWin32.cpp
+    framework/src/platform/Image.cpp
+    framework/src/platform/ImageWin32.cpp
+    framework/src/platform/TextInputWin32.cpp
+)
+list(TRANSFORM FRAMEWORK_SRC PREPEND "${WUI_ROOT}/")
+
+add_library(wui_framework STATIC ${FRAMEWORK_SRC})
+target_include_directories(wui_framework PUBLIC
+    ${WUI_ROOT}/framework/src
+    ${WUI_ROOT}/framework/src/core
+    ${WUI_ROOT}/framework/src/mvvm
+    ${WUI_ROOT}/framework/src/waml
+    ${WUI_ROOT}/framework/src/render
+    ${WUI_ROOT}/framework/src/platform
+)
+target_link_libraries(wui_framework PUBLIC d2d1 dwrite windowscodecs ole32 version)
+target_compile_definitions(wui_framework PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+
+add_library(wui_render_d2d STATIC ${WUI_ROOT}/framework/src/render/D2DRender.cpp)
+target_link_libraries(wui_render_d2d PUBLIC wui_framework d2d1 dwrite windowscodecs ole32)
+
+# ---------------------------------------------------------------------------
+# ONNX Runtime (C API/C++ wrapper headers + import lib + DLL, vendored in deps/)
+# ---------------------------------------------------------------------------
+set(ORT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/onnxruntime")
+set(ORT_LIB "${ORT_DIR}/lib/onnxruntime.lib")
+
+# ---------------------------------------------------------------------------
+# Application
+# ---------------------------------------------------------------------------
+set(APP_SRC
+    ${WUI_ROOT}/samples/shared/SampleHost.cpp
+    src/main.cpp
+    src/VokonoteVm.cpp
+    src/engine.cpp
+    src/audio_source.cpp
+    src/vad.cpp
+    src/sensevoice.cpp
+    src/translator.cpp
+    src/tokenizer.cpp
+    src/onnx_model.cpp
+    src/util.cpp
+)
+
+add_executable(Vokonote WIN32 ${APP_SRC} resources/app.rc)
+target_include_directories(Vokonote PRIVATE
+    src
+    ${WUI_ROOT}/samples/shared
+    ${WUI_ROOT}/framework/src
+    ${WUI_ROOT}/framework/src/core
+    ${WUI_ROOT}/framework/src/mvvm
+    ${WUI_ROOT}/framework/src/waml
+    ${WUI_ROOT}/framework/src/render
+    ${WUI_ROOT}/framework/src/platform
+    ${ORT_DIR}/include
+)
+target_link_libraries(Vokonote PRIVATE wui_render_d2d ${ORT_LIB} shcore)
+target_link_options(Vokonote PRIVATE
+    "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/resources/app.manifest")
+
+set(OUT "$<TARGET_FILE_DIR:Vokonote>")
+add_custom_command(TARGET Vokonote POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/resources/Vokonote.waml" "${OUT}")
+add_custom_command(TARGET Vokonote POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${ORT_DIR}/lib/onnxruntime.dll"
+            "${ORT_DIR}/lib/onnxruntime_providers_shared.dll" "${OUT}")
+# Only the files the C++ runtime actually opens are shipped. Tokenizer sources
+# (source.spm / vocab.json / tokenizer.json, etc.) are build-time inputs for
+# tools/make_vocab.py and stay in the developer's models/ tree.
+set(RUNTIME_MODEL_FILES
+    SenseVoiceSmall-onnx/model_quant.onnx
+    SenseVoiceSmall-onnx/tokens.json
+    SenseVoiceSmall-onnx/am.mvn
+    silero-vad-onnx/silero_vad.onnx
+    opus-mt-en-zh-onnx/onnx/encoder_model.onnx
+    opus-mt-en-zh-onnx/onnx/decoder_model_merged.onnx
+    opus-mt-en-zh-onnx/source_vocab.tsv
+    opus-mt-en-zh-onnx/target_vocab.tsv
+)
+foreach(rel IN LISTS RUNTIME_MODEL_FILES)
+    get_filename_component(subdir "${rel}" DIRECTORY)
+    add_custom_command(TARGET Vokonote POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${OUT}/models/${subdir}")
+    add_custom_command(TARGET Vokonote POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/models/${rel}" "${OUT}/models/${rel}")
+endforeach()
+# Diagnostic audio: the "测试音频" button plays this through the real pipeline.
+add_custom_command(TARGET Vokonote POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/models/test_output.wav" "${OUT}/models/test_output.wav")
+
+# Dev-only console harness for verifying ASR + translation without a microphone.
+add_executable(PipelineTest
+    tools/PipelineTest.cpp
+    src/audio_source.cpp
+    src/engine.cpp
+    src/sensevoice.cpp
+    src/translator.cpp
+    src/tokenizer.cpp
+    src/onnx_model.cpp
+    src/vad.cpp
+    src/util.cpp
+)
+target_include_directories(PipelineTest PRIVATE src ${ORT_DIR}/include)
+target_link_libraries(PipelineTest PRIVATE ${ORT_LIB} ole32)
+add_custom_command(TARGET PipelineTest POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${ORT_DIR}/lib/onnxruntime.dll"
+            "${ORT_DIR}/lib/onnxruntime_providers_shared.dll" "$<TARGET_FILE_DIR:PipelineTest>")
