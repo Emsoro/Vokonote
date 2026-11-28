@@ -3,7 +3,7 @@
 基于 **Werfs UI 框架 + ONNX Runtime C++** 的离线英→中同声传译软件。
 
 - 客户机**无需安装 Python / torch / transformers**，不联网
-- 语音识别：**Moonshine streaming-medium ONNX**（int8 量化，英文）
+- 语音识别：**Moonshine streaming-medium ONNX**（int8 量化，仅支持英文）
 - 切句：**Silero VAD ONNX**
 - 翻译：**opus-mt-en-zh ONNX**
 - 音频来源：**麦克风 / 系统声音（WASAPI Loopback）/ 两者混合**
@@ -27,11 +27,11 @@
 通过网盘分享的 `models` 文件夹下载后，把整个目录放到项目根目录，覆盖现有的 `models/`：
 
 ```
-链接: https://pan.baidu.com/s/1W9Sv--jOR3XLIEplTbEXyA?pwd=66x9
-提取码: 66x9
+通过网盘分享的文件：models
+链接: https://pan.baidu.com/s/1BO5H6Tw2mvLp2qKWTK0Lug?pwd=cp26 提取码: cp26
 ```
 
-网盘包里已经包含生成好的 `source_vocab.tsv` / `target_vocab.tsv`，**不需要再运行任何模型转换脚本**。
+把models目录放在Vokonote.exe同级即可
 
 解压后应看到：
 
