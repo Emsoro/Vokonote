@@ -52,15 +52,15 @@ models/
 
 ### 方式 B：从魔搭社区下载并生成词表
 
-需要 Python 3.8+ 和 `modelscope`、`sentencepiece`：
+需要 Python 3.8+ 和 `modelscope`、`huggingface_hub`、`sentencepiece`：
 
 ```powershell
-python -m pip install modelscope sentencepiece
-python tools/fetch_models.py      # 从 ModelScope 下载三个 ONNX 模型到 models/
-python tools/make_vocab.py        # 生成 source_vocab.tsv / target_vocab.tsv
+python -m pip install modelscope huggingface_hub sentencepiece
+python tools/fetch_models.py      # 下载 Moonshine / VAD / opus-mt 到 models/，并生成 Moonshine 词表
+python tools/make_vocab.py        # 生成 source_vocab.tsv / target_vocab.tsv（翻译模型）
 ```
 
-> `tools/fetch_models.py` 是**唯一**的模型下载脚本；`tools/make_vocab.py` 只在方式 B 需要，用于把 SentencePiece 词表展平成 C++ 直接读取的 TSV。
+> `tools/fetch_models.py` 是**唯一**的模型下载脚本，默认通过 `hf-mirror.com` 获取 Moonshine，同时自动生成 `resources/moonshine_vocab.tsv`；`tools/make_vocab.py` 只在方式 B 需要，用于把翻译模型的 SentencePiece 词表展平成 C++ 直接读取的 TSV。
 
 模型来源：
 
