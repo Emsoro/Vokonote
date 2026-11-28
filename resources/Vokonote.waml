@@ -1,71 +1,255 @@
 <?waml version="0.1"?>
-<!-- Vokonote offline simultaneous interpreter. All bindings resolve on the C++ ViewModel. -->
-<Page Background="AppBackground" Padding="0">
-  <Grid RowDefinitions="auto,auto,1*,auto" RowSpacing="12" Padding="20">
+<!-- Vokonote — layout mirrored from VokonoteWPF/MainWindow.xaml. Bindings resolve on VokonoteVm. -->
+<Page Background="#FFE8EAF4" Padding="0">
+  <Grid Margin="22,14,22,14" RowDefinitions="56,*,82">
 
-    <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="14"
-                VerticalAlignment="Center">
-      <TextBlock Text="{Binding Heading}" FontSize="24" FontWeight="SemiBold"
-                 Foreground="TextPrimary"/>
-      <TextBlock Text="{Binding Status}" FontSize="13" Foreground="TextSecondary"
-                 VerticalAlignment="Center"/>
-    </StackPanel>
+    <ResourceDictionary>
+      <Color x:Key="Navy">#FF232949</Color>
+      <Color x:Key="Lime">#FFC9FF1A</Color>
+      <Color x:Key="LimeDeep">#FF9FD900</Color>
+      <Color x:Key="CardBg">#FFFFFFFF</Color>
+      <Color x:Key="Ink">#FF23273D</Color>
+      <Color x:Key="Muted">#FF7E849B</Color>
+      <Color x:Key="Meta">#FFA6ABBE</Color>
+      <Color x:Key="Soft">#FFF1F3F9</Color>
+      <Color x:Key="Border">#FFE9EBF3</Color>
+      <Number x:Key="CardRadius">20</Number>
+      <Number x:Key="ButtonRadius">12</Number>
+      <Thickness x:Key="CardPad">18,18,18,18</Thickness>
+      <Thickness x:Key="ToolPad">10,9,10,9</Thickness>
+    </ResourceDictionary>
 
-    <Border Grid.Row="1" Background="CardBackground" BorderBrush="CardBorder"
-            BorderThickness="1" CornerRadius="8" Padding="12">
-      <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-        <TextBlock Text="音频来源" FontSize="13" Foreground="TextSecondary"
+    <Style x:Key="CardStyle" TargetType="Border">
+      <Setter Property="Background" Value="{StaticResource CardBg}"/>
+      <Setter Property="CornerRadius" Value="{StaticResource CardRadius}"/>
+      <Setter Property="ShadowRadius" Value="26"/>
+      <Setter Property="ShadowColor" Value="#1A232949"/>
+      <Setter Property="ShadowOffsetY" Value="0"/>
+    </Style>
+
+    <Style x:Key="StatLabel" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="10"/>
+      <Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+    </Style>
+
+    <Style x:Key="StatValue" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="18"/>
+      <Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="Foreground" Value="{StaticResource Navy}"/>
+    </Style>
+
+    <Style x:Key="PrimaryButton" TargetType="Button">
+      <Setter Property="MinWidth" Value="104"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="#FF1B203C"/>
+      <Setter Property="Background" Value="{StaticResource Lime}"/>
+      <Setter Property="Padding" Value="18,10,18,10"/>
+      <Setter Property="CornerRadius" Value="{StaticResource ButtonRadius}"/>
+    </Style>
+
+    <Style x:Key="GhostButton" TargetType="Button">
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="#FFFFFFFF"/>
+      <Setter Property="Background" Value="#1AFFFFFF"/>
+      <Setter Property="BorderBrush" Value="#55FFFFFF"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="18,10,18,10"/>
+      <Setter Property="CornerRadius" Value="{StaticResource ButtonRadius}"/>
+    </Style>
+
+    <Style x:Key="SegButton" TargetType="ToggleButton">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+      <Setter Property="Background" Value="#00000000"/>
+      <Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="Padding" Value="4,8,4,8"/>
+      <Trigger Property="IsChecked" Value="True">
+        <Setter Property="Background" Value="{StaticResource Navy}"/>
+        <Setter Property="Foreground" Value="#FFFFFFFF"/>
+      </Trigger>
+    </Style>
+
+    <Style x:Key="ToolButton" TargetType="Button">
+      <Setter Property="Background" Value="{StaticResource CardBg}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource Border}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+      <Setter Property="Padding" Value="{StaticResource ToolPad}"/>
+      <Setter Property="CornerRadius" Value="{StaticResource ButtonRadius}"/>
+      <Setter Property="Margin" Value="4"/>
+      <Setter Property="Height" Value="42"/>
+    </Style>
+
+    <Style x:Key="Label" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="10"/>
+      <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+    </Style>
+
+    <!-- ============ Row 0: top bar (WPF 56) ============ -->
+    <Grid Grid.Row="0" ColumnDefinitions="1*,auto">
+      <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+        <Border Width="36" Height="36" CornerRadius="11" Background="{StaticResource Navy}">
+          <TextBlock Text="V" FontSize="18" FontWeight="Bold" Foreground="{StaticResource Lime}"
+                     Width="36" Height="36" TextAlignment="Center"
+                     HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Border>
+        <TextBlock Text="Vokonote" FontSize="20" FontWeight="Bold" Foreground="{StaticResource Ink}"
                    VerticalAlignment="Center"/>
-        <ComboBox Items="麦克风;系统声音;两者混合" Width="150"
-                  SelectedIndex="{Binding AudioSourceIndex, Mode=TwoWay}"/>
-        <Button Content="开始监听" Command="{Binding StartCommand}"
-                IsEnabled="{Binding CanStart}" Background="#39FF14" Foreground="#062A00"
-                FontWeight="SemiBold" Padding="14,6,14,6"/>
-        <Button Content="停止" Command="{Binding StopCommand}"
-                IsEnabled="{Binding CanStop}" Background="#E5484D" Foreground="#FFFFFF"
-                FontWeight="SemiBold" Padding="16,6,16,6"/>
-        <Button Content="清空" Command="{Binding ClearCommand}"
-                Background="#E8E8E8" Foreground="#222222"/>
-        <Button Content="测试音频" Command="{Binding TestAudioCommand}"
-                Background="#E8E8E8" Foreground="#222222"/>
-        <Button Content="导出" Command="{Binding ExportCommand}"
-                Background="#E8E8E8" Foreground="#222222"/>
-        <CheckBox Content="自动翻译" IsChecked="{Binding AutoTranslateEnabled}"
-                  Background="#E8E8E8" Foreground="#222222" CheckColor="#4A4A4A"
-                  VerticalAlignment="Center"/>
+        <Border BorderBrush="{StaticResource Border}" BorderThickness="1" CornerRadius="20"
+                Padding="7,3" VerticalAlignment="Center">
+          <TextBlock Text="OFFLINE" FontSize="9" FontWeight="Bold" Foreground="{StaticResource Muted}"/>
+        </Border>
       </StackPanel>
-    </Border>
-
-    <!-- One full-width caption pane: English first, Chinese on the next line. -->
-    <Border Grid.Row="2" Background="CardBackground" BorderBrush="CardBorder"
-            BorderThickness="1" CornerRadius="8" Padding="14">
-      <Grid RowDefinitions="auto,1*" RowSpacing="8">
-        <TextBlock Grid.Row="0" Text="实时字幕 · English → 中文"
-                   FontSize="15" FontWeight="SemiBold" Foreground="TextPrimary"/>
-        <TextBox Grid.Row="1" Text="{Binding CaptionText, Mode=OneWay}"
-                 AcceptsReturn="True" TextWrapping="Wrap" AutoScroll="ToEnd"
-                 FontSize="15" Foreground="TextPrimary" Padding="10"/>
-      </Grid>
-    </Border>
-
-    <Border Grid.Row="3" Background="CardBackground" BorderBrush="CardBorder"
-            BorderThickness="1" CornerRadius="8" Padding="10">
-      <StackPanel Orientation="Vertical" Spacing="4">
-        <StackPanel Orientation="Horizontal" Spacing="12">
-          <TextBlock Text="{Binding LevelText}" FontSize="12" Foreground="TextPrimary"
-                     VerticalAlignment="Center"/>
-          <ProgressBar Value="{Binding Level}" Width="220" Height="10"
-                       Foreground="#CFCFCF"/>
-          <TextBlock Text="{Binding VadStatus}" FontSize="12" Foreground="TextPrimary"
-                     VerticalAlignment="Center"/>
-          <TextBlock Text="{Binding SegmentCount, StringFormat='切句: {0}'}"
-                     FontSize="12" Foreground="TextSecondary" VerticalAlignment="Center"/>
+      <Border Grid.Column="1" Background="{StaticResource CardBg}" BorderBrush="{StaticResource Border}"
+              BorderThickness="1" CornerRadius="30" Padding="13,7" VerticalAlignment="Center">
+        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Border Width="8" Height="8" CornerRadius="4" Background="{StaticResource LimeDeep}"
+                  Visibility="{Binding CanStart, Converter=BoolToVisibility}"/>
+          <Border Width="8" Height="8" CornerRadius="4" Background="#FFE5484D"
+                  Visibility="{Binding CanStop, Converter=BoolToVisibility}"/>
+          <TextBlock Text="{Binding Status}" FontSize="13" FontWeight="Bold"
+                     Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
         </StackPanel>
-        <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="TextSecondary"
-                   TextWrapping="Wrap"/>
-        <TextBlock Text="离线运行 · 模型来自魔搭社区 · 音频来源：麦克风 / 系统声音 / 两者混合"
-                   FontSize="11" Foreground="TextSecondary" TextWrapping="Wrap"/>
-      </StackPanel>
+      </Border>
+    </Grid>
+
+    <!-- ============ Row 1: workspace (WPF 31* / 69*) ============ -->
+    <Grid Grid.Row="1" Margin="0,10,0,10" ColumnDefinitions="31*,69*">
+      <Grid Grid.Column="0" RowDefinitions="auto,*">
+        <!-- Hero: WPF Auto row -->
+        <Border Grid.Row="0" Height="280" Background="{StaticResource Navy}"
+                CornerRadius="{StaticResource CardRadius}" Padding="12" Margin="0,0,0,10"
+                ShadowRadius="26" ShadowColor="#1A232949">
+          <Grid ColumnDefinitions="1*,auto">
+            <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+              <TextBlock Text="OFFLINE SIMULTANEOUS INTERPRETATION" FontSize="9" FontWeight="Bold"
+                         Foreground="{StaticResource Lime}" TextWrapping="NoWrap"/>
+              <TextBlock Text="让每一句话" FontSize="24" FontWeight="Bold" Foreground="#FFFFFFFF"
+                         Margin="0,4,0,0"/>
+              <TextBlock Text="都被听懂" FontSize="24" FontWeight="Bold" Foreground="#FFFFFFFF"/>
+              <TextBlock Text="SenseVoice · Silero VAD · opus-mt" FontSize="11"
+                         Foreground="#FFB9BFD8" Margin="0,5,0,0"/>
+              <TextBlock Text="纯本地运行，无需联网" FontSize="11" Foreground="#FFB9BFD8"/>
+              <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,14,0,0">
+                <Button Content="开始监听" Command="{Binding StartCommand}" IsEnabled="{Binding CanStart}"
+                        Style="{StaticResource PrimaryButton}"/>
+                <Button Content="停止" Command="{Binding StopCommand}" IsEnabled="{Binding CanStop}"
+                        Style="{StaticResource GhostButton}"/>
+              </StackPanel>
+            </StackPanel>
+            <Grid Grid.Column="1" Width="96" Height="96" Margin="16,0,0,0" VerticalAlignment="Center">
+              <ProgressRing Value="{Binding ProgressPercent}" Size="96" Thickness="8"
+                            Foreground="{StaticResource Lime}" TrackColor="{StaticResource Navy}"/>
+              <TextBlock Text="{Binding ProgressText}" FontSize="22" FontWeight="Bold"
+                         Foreground="#FFFFFFFF" Width="96" Height="96" TextAlignment="Center"
+                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Grid>
+          </Grid>
+        </Border>
+
+        <!-- Audio & tools: WPF star row -->
+        <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="{StaticResource CardPad}">
+          <Grid RowDefinitions="auto,auto,*">
+            <Grid Grid.Row="0" ColumnDefinitions="1*,auto">
+              <TextBlock Text="音频与工具" FontSize="15" FontWeight="Bold" Foreground="{StaticResource Ink}"
+                         VerticalAlignment="Center"/>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <TextBlock Text="自动翻译" FontSize="12" Foreground="{StaticResource Muted}"
+                           VerticalAlignment="Center"/>
+                <ToggleSwitch IsChecked="{Binding AutoTranslateEnabled}" Content=""
+                              OnColor="{StaticResource LimeDeep}" OffColor="#FFD9DDE9"
+                              KnobColor="#FFFFFFFF"/>
+              </StackPanel>
+            </Grid>
+
+            <StackPanel Grid.Row="1" Margin="0,12,0,0">
+              <TextBlock Text="音频来源" FontSize="12" FontWeight="SemiBold"
+                         Foreground="{StaticResource Muted}" Margin="0,0,0,7"/>
+              <Border Background="{StaticResource Soft}" CornerRadius="13" Padding="3">
+                <Grid ColumnDefinitions="1*,1*,1*">
+                  <ToggleButton Grid.Column="0" Content="麦克风" Style="{StaticResource SegButton}"
+                                IsChecked="{Binding IsMicSelected, Mode=TwoWay}"/>
+                  <ToggleButton Grid.Column="1" Content="系统声音" Style="{StaticResource SegButton}"
+                                IsChecked="{Binding IsSystemSelected, Mode=TwoWay}"/>
+                  <ToggleButton Grid.Column="2" Content="两者混合" Style="{StaticResource SegButton}"
+                                IsChecked="{Binding IsBothSelected, Mode=TwoWay}"/>
+                </Grid>
+              </Border>
+            </StackPanel>
+
+            <Grid Grid.Row="2" RowDefinitions="1*,1*" ColumnDefinitions="1*,1*" Margin="0,14,0,0"
+                  VerticalAlignment="Center">
+              <Button Grid.Row="0" Grid.Column="0" Content="清空字幕" Style="{StaticResource ToolButton}"
+                      Command="{Binding ClearCommand}"/>
+              <Button Grid.Row="0" Grid.Column="1" Content="测试音频" Style="{StaticResource ToolButton}"
+                      Command="{Binding TestAudioCommand}"/>
+              <Button Grid.Row="1" Grid.Column="0" Content="导出字幕" Style="{StaticResource ToolButton}"
+                      Command="{Binding ExportCommand}"/>
+              <Button Grid.Row="1" Grid.Column="1" Content="演示一段" Style="{StaticResource ToolButton}"
+                      Command="{Binding TestAudioCommand}"/>
+            </Grid>
+          </Grid>
+        </Border>
+      </Grid>
+
+      <!-- Caption card -->
+      <Border Grid.Column="1" Style="{StaticResource CardStyle}" Padding="20" Margin="10,0,0,0">
+        <Grid RowDefinitions="auto,1*">
+          <Grid ColumnDefinitions="1*,auto">
+            <TextBlock Text="实时字幕" FontSize="15" FontWeight="Bold" Foreground="{StaticResource Ink}"
+                       VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="1" Text="English → 中文 · 仅显示最新" FontSize="12"
+                       Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+          </Grid>
+          <ListBox Grid.Row="1" ItemsSource="{Binding Captions}" ItemHeight="72" Margin="0,12,0,0">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <Grid ColumnDefinitions="3,1*">
+                  <Border Grid.Column="0" Width="3" Height="26" CornerRadius="2"
+                          Background="{StaticResource LimeDeep}" VerticalAlignment="Top"
+                          Visibility="{Binding IsLatest, Converter=BoolToVisibility}"/>
+                  <StackPanel Grid.Column="1" Spacing="3" Margin="12,0,0,0">
+                    <TextBlock Text="{Binding Meta}" FontSize="10" Foreground="{StaticResource Meta}"/>
+                    <TextBlock Text="{Binding En}" FontSize="12" Foreground="{StaticResource Muted}"
+                               TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding Zh}" FontSize="17" FontWeight="Bold"
+                               Foreground="{StaticResource Ink}" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- ============ Row 2: status strip (WPF 82) ============ -->
+    <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="18,14,18,14">
+      <Grid ColumnDefinitions="1.5*,1*,1*,1*">
+        <StackPanel Grid.Column="0" Spacing="4">
+          <TextBlock Text="输入电平" Style="{StaticResource StatLabel}"/>
+          <ProgressBar Value="{Binding Level}" Height="7" Margin="0,9,0,0"
+                       Foreground="{StaticResource LimeDeep}"/>
+        </StackPanel>
+        <StackPanel Grid.Column="1" Spacing="4">
+          <TextBlock Text="VAD 状态" Style="{StaticResource StatLabel}"/>
+          <TextBlock Text="{Binding VadStatus}" Style="{StaticResource StatValue}" Margin="0,5,0,0"/>
+        </StackPanel>
+        <StackPanel Grid.Column="2" Spacing="4">
+          <TextBlock Text="切句计数" Style="{StaticResource StatLabel}"/>
+          <TextBlock Text="{Binding SegmentCount}" Style="{StaticResource StatValue}" Margin="0,5,0,0"/>
+        </StackPanel>
+        <StackPanel Grid.Column="3" Spacing="4">
+          <TextBlock Text="端到端延迟" Style="{StaticResource StatLabel}"/>
+          <TextBlock Text="{Binding LatencyText}" Style="{StaticResource StatValue}" Margin="0,5,0,0"/>
+        </StackPanel>
+      </Grid>
     </Border>
 
   </Grid>

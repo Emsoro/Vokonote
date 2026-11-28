@@ -3,6 +3,9 @@
 #include "VokonoteVm.h"
 #include "SampleHost.h"
 #include "util.h"
+#include "Resources.h"
+#include "Waml.h"
+#include "Diagnostics.h"
 
 #include <windows.h>
 #include <shellscalingapi.h>
@@ -13,6 +16,16 @@
 #include <memory>
 
 namespace {
+
+// Surface WAML binding failures in vokonote.log instead of silently ignoring them.
+class LogBindingErrors final : public wui::IBindingDiagnostics {
+public:
+    void OnBindingError(std::string_view scope, std::string_view path,
+                        std::string_view message) override {
+        it::Log("binding error: scope=" + std::string(scope) + " path=" +
+                std::string(path) + " msg=" + std::string(message));
+    }
+};
 
 std::string CurrentDirUtf8() {
     wchar_t buffer[MAX_PATH]{};
@@ -90,12 +103,29 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     const float screenW = static_cast<float>(GetSystemMetrics(SM_CXSCREEN));
     const float screenH = static_cast<float>(GetSystemMetrics(SM_CYSCREEN));
     const float maxW = std::max(420.0f, (screenW - 80.0f) / dpiScale);
-    const float maxH = std::max(320.0f, (screenH - 130.0f) / dpiScale);
+    const float maxH = std::max(320.0f, (screenH - 70.0f) / dpiScale);
     options.widthDip = std::min(1180.0f, maxW);
-    options.heightDip = std::min(760.0f, maxH);
+    options.heightDip = std::min(820.0f, maxH);
     // The inference threads push results into the VM's queue; the host drains
     // it on the UI thread once per frame so property sources stay single-threaded.
     options.onFrame = [vm](float) { return vm->DrainResults(); };
+
+    LogBindingErrors bindingErrors;
+    wui::SetBindingDiagnostics(&bindingErrors);
+
+    if (selfTest) {
+        auto loaded = wui::LoadWaml(L"WAML_DOC", 1, "Vokonote.waml");
+        if (!loaded.ok) {
+            it::Log("WAML load failed: " + loaded.error);
+        } else {
+            wui::ParseOptions parseOptions;
+            parseOptions.fileName = loaded.FileName();
+            wui::DiagnosticBag diagnostics;
+            auto compiled = wui::CompileWaml(loaded.text, parseOptions, diagnostics);
+            it::Log(std::string("WAML compile ") + (compiled ? "ok" : "FAILED") +
+                    ": " + diagnostics.ToText());
+        }
+    }
 
     it::Log("main: entering RunSample");
     const int code = sample::RunSample(instance, options,

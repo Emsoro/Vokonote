@@ -9,8 +9,25 @@
 #include <cwchar>
 #include <ctime>
 #include <fstream>
+#include <functional>
 
 namespace app {
+
+namespace {
+
+// The framework's IPropertyObserver callback carries only the new Value, not
+// the property identity. A tiny adapter lets each binding route to its own handler.
+class PropertyCallback final : public wui::IPropertyObserver {
+public:
+    explicit PropertyCallback(std::function<void(const wui::Value&)> fn)
+        : fn_(std::move(fn)) {}
+    void OnSourceChanged(const wui::Value& value) override { fn_(value); }
+
+private:
+    std::function<void(const wui::Value&)> fn_;
+};
+
+} // namespace
 
 VokonoteVm::VokonoteVm(bool loadInBackground)
     : engine_(std::make_unique<it::Engine>()) {
@@ -22,6 +39,11 @@ VokonoteVm::VokonoteVm(bool loadInBackground)
         std::make_shared<wui::RelayCommand>([this] { OnTestAudio(); }));
     ExportCommandValue.Set(
         std::make_shared<wui::RelayCommand>([this] { OnExport(); }));
+    ToggleCommandValue.Set(std::make_shared<wui::RelayCommand>([this] {
+        if (CanStop.Get()) OnStop();
+        else OnStart();
+    }));
+    Captions.Set(std::make_shared<wui::ObservableList<CaptionRow>>());
 
     Make("Heading", Heading);
     Make("Status", Status);
@@ -29,6 +51,14 @@ VokonoteVm::VokonoteVm(bool loadInBackground)
     Make("TargetText", TargetText);
     Make("CaptionText", CaptionText);
     Make("Detail", Detail);
+    Make("ToggleText", ToggleText);
+    Make("LatencyText", LatencyText);
+    Make("ProgressText", ProgressText);
+    Make("ProgressPercent", ProgressPercent);
+    Make("Captions", Captions);
+    Make("IsMicSelected", IsMicSelected);
+    Make("IsSystemSelected", IsSystemSelected);
+    Make("IsBothSelected", IsBothSelected);
     Make("ListeningProgress", ListeningProgress);
     Make("Level", Level);
     Make("LevelText", LevelText);
@@ -43,9 +73,18 @@ VokonoteVm::VokonoteVm(bool loadInBackground)
     Make("ClearCommand", ClearCommandValue);
     Make("TestAudioCommand", TestAudioCommandValue);
     Make("ExportCommand", ExportCommandValue);
+    Make("ToggleCommand", ToggleCommandValue);
 
-    AudioSourceIndex.Subscribe(this);
-    AutoTranslateEnabled.Subscribe(this);
+    auto watch = [this](auto& property, auto handler) {
+        auto callback = std::make_unique<PropertyCallback>(std::move(handler));
+        property.Subscribe(callback.get());
+        observers_.push_back(std::move(callback));
+    };
+    watch(AudioSourceIndex, [this](const wui::Value&) { OnSourceChanged({}); });
+    watch(IsMicSelected, [this](const wui::Value&) { OnSourceFlagsChanged({}); });
+    watch(IsSystemSelected, [this](const wui::Value&) { OnSourceFlagsChanged({}); });
+    watch(IsBothSelected, [this](const wui::Value&) { OnSourceFlagsChanged({}); });
+    watch(AutoTranslateEnabled, [this](const wui::Value&) { OnAutoTranslateChanged({}); });
 
     // Normal start: load models in the background so the window opens at once.
     // --selftest exits immediately, so it must finish loading synchronously
@@ -146,10 +185,37 @@ bool VokonoteVm::DrainResults() {
             };
             trimCaption(captionLog_);
             CaptionText.Set(captionLog_);
+
+            // Structured rows for the redesigned caption list (latest four only).
+            auto items = std::static_pointer_cast<wui::ObservableList<CaptionRow>>(Captions.Get());
+            if (items) {
+                if (items->Count() > 0) {
+                    auto previous = items->At(items->Count() - 1);
+                    if (previous) previous->IsLatest.Set(false);
+                }
+                auto row = std::make_shared<CaptionRow>();
+                const std::time_t now = std::time(nullptr);
+                std::tm local{};
+                localtime_s(&local, &now);
+                wchar_t stamp[48];
+                std::swprintf(stamp, 48, L"%02d:%02d:%02d · EN → ZH",
+                              local.tm_hour, local.tm_min, local.tm_sec);
+                row->Meta.Set(stamp);
+                row->En.Set(source);
+                row->Zh.Set(target.empty() ? L"（无需翻译）" : target);
+                row->IsLatest.Set(true);
+                items->Add(row);
+                while (items->Count() > 4) items->RemoveAt(0);
+            }
+
             wchar_t buffer[192];
             swprintf(buffer, 192, L"端到端 %llu ms · 丢句 %d · 模型 SenseVoice / opus-mt",
                      static_cast<unsigned long long>(result.latencyMs), result.dropped);
             Detail.Set(buffer);
+            wchar_t latency[32];
+            std::swprintf(latency, 32, L"%llu ms",
+                          static_cast<unsigned long long>(result.latencyMs));
+            LatencyText.Set(latency);
             ListeningProgress.Set(1.0);
         }
         changed = true;
@@ -199,10 +265,12 @@ void VokonoteVm::OnStart() {
         Status.Set(it::Utf8ToWide("启动失败：" + error));
         CanStart.Set(true);
         CanStop.Set(false);
+        ToggleText.Set(L"开始监听");
         it::Log("audio start failed: " + error);
     } else {
         CanStart.Set(false);
         CanStop.Set(true);
+        ToggleText.Set(L"停止");
     }
 }
 
@@ -212,6 +280,7 @@ void VokonoteVm::OnStop() {
     ListeningProgress.Set(0.0);
     CanStart.Set(true);
     CanStop.Set(false);
+    ToggleText.Set(L"开始监听");
 }
 
 void VokonoteVm::OnClear() {
@@ -222,6 +291,9 @@ void VokonoteVm::OnClear() {
     TargetText.Set(L"");
     CaptionText.Set(L"");
     Detail.Set(L"");
+    LatencyText.Set(L"—");
+    auto items = std::static_pointer_cast<wui::ObservableList<CaptionRow>>(Captions.Get());
+    if (items) items->Clear();
 }
 
 void VokonoteVm::OnTestAudio() {
@@ -239,10 +311,12 @@ void VokonoteVm::OnTestAudio() {
         Status.Set(it::Utf8ToWide("测试音频失败：" + error));
         CanStart.Set(true);
         CanStop.Set(false);
+        ToggleText.Set(L"开始监听");
         it::Log("test audio failed: " + error);
     } else {
         CanStart.Set(false);
         CanStop.Set(true);
+        ToggleText.Set(L"停止");
     }
 }
 
@@ -274,7 +348,16 @@ void VokonoteVm::OnExport() {
     Status.Set(L"已导出：" + name);
 }
 
-void VokonoteVm::OnSourceChanged(const wui::Value&) { // IPropertyObserver
+void VokonoteVm::OnSourceChanged(const wui::Value&) {
+    // Keep the three segmented buttons in sync with the single source index.
+    if (!updatingSource_) {
+        updatingSource_ = true;
+        const int index = AudioSourceIndex.Get();
+        IsMicSelected.Set(index == 0);
+        IsSystemSelected.Set(index == 1);
+        IsBothSelected.Set(index == 2);
+        updatingSource_ = false;
+    }
     // Switching while listening restarts capture with the new source.
     if (engine_ && engine_->Running()) {
         const int index = AudioSourceIndex.Get();
@@ -291,6 +374,17 @@ void VokonoteVm::OnSourceChanged(const wui::Value&) { // IPropertyObserver
                 it::AudioSource::KindName(kind)));
         }
     }
+}
+
+void VokonoteVm::OnSourceFlagsChanged(const wui::Value&) {
+    if (updatingSource_) return;
+    const int index = IsBothSelected.Get() ? 2 : (IsSystemSelected.Get() ? 1 : 0);
+    updatingSource_ = true;
+    IsMicSelected.Set(index == 0);
+    IsSystemSelected.Set(index == 1);
+    IsBothSelected.Set(index == 2);
+    updatingSource_ = false;
+    AudioSourceIndex.Set(index); // triggers the existing restart logic
 }
 
 void VokonoteVm::OnAutoTranslateChanged(const wui::Value&) {

@@ -9,14 +9,31 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace app {
+
+// One structured row in the live caption list (meta / English / Chinese).
+class CaptionRow final : public wui::ObservableObject {
+public:
+    CaptionRow() {
+        Make("Meta", Meta);
+        Make("En", En);
+        Make("Zh", Zh);
+        Make("IsLatest", IsLatest);
+    }
+
+    wui::ObservableProperty<std::wstring> Meta{"Meta", L""};
+    wui::ObservableProperty<std::wstring> En{"En", L""};
+    wui::ObservableProperty<std::wstring> Zh{"Zh", L""};
+    wui::ObservableProperty<bool> IsLatest{"IsLatest", false};
+};
 
 // The page's ViewModel. All properties are ordinary Werfs ObservableProperty
 // instances, so the page uses the same bindings as any other C++ sample. The
 // engine pushes results from its worker threads through PostResult(), which
 // marshals them onto the UI thread before touching any property.
-class VokonoteVm final : public wui::ObservableObject, private wui::IPropertyObserver {
+class VokonoteVm final : public wui::ObservableObject {
 public:
     explicit VokonoteVm(bool loadInBackground = true);
     ~VokonoteVm() override;
@@ -34,6 +51,14 @@ public:
     wui::ObservableProperty<std::wstring> TargetText{"TargetText", L""};
     wui::ObservableProperty<std::wstring> CaptionText{"CaptionText", L""};
     wui::ObservableProperty<std::wstring> Detail{"Detail", L""};
+    wui::ObservableProperty<std::wstring> ToggleText{"ToggleText", L"开始监听"};
+    wui::ObservableProperty<std::wstring> LatencyText{"LatencyText", L"—"};
+    wui::ObservableProperty<std::wstring> ProgressText{"ProgressText", L"100%"};
+    wui::ObservableProperty<double> ProgressPercent{"ProgressPercent", 1.0};
+    wui::ObservableProperty<wui::RefPtr> Captions{"Captions"};
+    wui::ObservableProperty<bool> IsMicSelected{"IsMicSelected", true};
+    wui::ObservableProperty<bool> IsSystemSelected{"IsSystemSelected", false};
+    wui::ObservableProperty<bool> IsBothSelected{"IsBothSelected", false};
     wui::ObservableProperty<double> ListeningProgress{"ListeningProgress", 0.0};
     wui::ObservableProperty<double> Level{"Level", 0.0};
     wui::ObservableProperty<std::wstring> LevelText{"LevelText", L"电平 —"};
@@ -48,6 +73,7 @@ public:
     wui::ObservableProperty<wui::RefPtr> ClearCommandValue{"ClearCommand"};
     wui::ObservableProperty<wui::RefPtr> TestAudioCommandValue{"TestAudioCommand"};
     wui::ObservableProperty<wui::RefPtr> ExportCommandValue{"ExportCommand"};
+    wui::ObservableProperty<wui::RefPtr> ToggleCommandValue{"ToggleCommand"};
 
 private:
     void OnStart();
@@ -56,6 +82,7 @@ private:
     void OnTestAudio();
     void OnExport();
     void OnSourceChanged(const wui::Value& value);
+    void OnSourceFlagsChanged(const wui::Value& value);
     void OnAutoTranslateChanged(const wui::Value& value);
     void InitializeEngine();
 
@@ -71,6 +98,8 @@ private:
     int lastLevel_ = -1;
     bool lastSpeaking_ = false;
     int lastSegmentCount_ = -1;
+    bool updatingSource_ = false;
+    std::vector<std::unique_ptr<wui::IPropertyObserver>> observers_;
 };
 
 } // namespace app
