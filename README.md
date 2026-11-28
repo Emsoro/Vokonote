@@ -86,12 +86,12 @@ cmake --build build --config Release
 产物在 `build/Release/`：
 
 ```
-Vokonote.exe
-Vokonote.waml
+Vokonote.exe               # WAML 已作为 WAML_DOC 资源内嵌，无需附带 .waml
 onnxruntime.dll
-onnxruntime_providers_shared.dll
 models/                    # 仅包含运行时真正用到的 8 个模型文件 + test_output.wav
 ```
+
+WAML 在 `resources/Vokonote.waml`，编译时由 `app.rc` 嵌入 exe；开发机上可用 `WUI_WAML_DIR` 指向松散文件来调试界面。本项目只用 CPU EP，不需要 `onnxruntime_providers_shared.dll`（仅在多执行provider共享代码时才会用到），因此不再分发。
 
 CMake 只复制运行时需要的文件；`source.spm` / `vocab.json` / `tokenizer.json` 等构建期输入保留在开发机的 `models/` 里，不随程序分发。以前用于验证的 `test_en.wav`、`test_zh.wav`、`test_ja.wav` 已清理。
 

@@ -20,9 +20,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     auto vm = std::make_shared<app::VokonoteVm>(!selfTest);
 
     sample::HostOptions options;
-    // The WAML file travels next to the exe, so both debug and release builds
-    // load the same markup without embedding a resource.
-    options.markupPath = it::JoinPath(it::ExeDirUtf8(), "Vokonote.waml");
+    // WAML 已作为 WAML_DOC#1 资源编译进 exe，交付时无需附带 .waml 文件。
+    // relativePath 仅供开发机用 WUI_WAML_DIR / WUI_WAML_LOOSE_FILES 覆盖时找松散文件。
+    options.resourceType = L"WAML_DOC";
+    options.resourceId = 1;
+    options.relativePath = "Vokonote.waml";
     options.title = L"Vokonote — 离线同声传译（SenseVoice + Silero VAD + opus-mt）";
     // Prefer a generous window, but clamp it to the actual screen so the status
     // strip is never cut off by the display edge on small/remote desktops.

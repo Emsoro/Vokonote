@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Resources for Vokonote.exe. The manifest is NOT here: it goes through
 // the linker's /MANIFESTINPUT: so trustInfo is injected.
-// The markup is deliberately NOT embedded -- the exe loads Vokonote.waml
-// from its own directory, so the same loose file works for debug and release.
+// WAML is compiled into the exe as a custom WAML_DOC resource; the loose
+// Vokonote.waml stays in the source tree for editing and debug overrides.
 
-IDI_APP  ICON  "app.ico"
+IDI_APP  ICON    "app.ico"
+1       WAML_DOC "Vokonote.waml"
 
 1 VERSIONINFO
  FILEVERSION    1,0,0,0

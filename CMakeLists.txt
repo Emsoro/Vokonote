@@ -99,13 +99,11 @@ target_link_options(Vokonote PRIVATE
     "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/resources/app.manifest")
 
 set(OUT "$<TARGET_FILE_DIR:Vokonote>")
+# WAML 内嵌在 exe 资源里，不需要随程序分发。
+# CPU EP 不加载 onnxruntime_providers_shared.dll（只有多 EP 共享代码时才需要）。
 add_custom_command(TARGET Vokonote POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_CURRENT_SOURCE_DIR}/resources/Vokonote.waml" "${OUT}")
-add_custom_command(TARGET Vokonote POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${ORT_DIR}/lib/onnxruntime.dll"
-            "${ORT_DIR}/lib/onnxruntime_providers_shared.dll" "${OUT}")
+            "${ORT_DIR}/lib/onnxruntime.dll" "${OUT}")
 # Only the files the C++ runtime actually opens are shipped. Tokenizer sources
 # (source.spm / vocab.json / tokenizer.json, etc.) are build-time inputs for
 # tools/make_vocab.py and stay in the developer's models/ tree.
@@ -148,5 +146,4 @@ target_include_directories(PipelineTest PRIVATE src ${ORT_DIR}/include)
 target_link_libraries(PipelineTest PRIVATE ${ORT_LIB} ole32)
 add_custom_command(TARGET PipelineTest POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${ORT_DIR}/lib/onnxruntime.dll"
-            "${ORT_DIR}/lib/onnxruntime_providers_shared.dll" "$<TARGET_FILE_DIR:PipelineTest>")
+            "${ORT_DIR}/lib/onnxruntime.dll" "$<TARGET_FILE_DIR:PipelineTest>")
