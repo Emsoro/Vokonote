@@ -89,7 +89,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     options.resourceType = L"WAML_DOC";
     options.resourceId = 1;
     options.relativePath = "Vokonote.waml";
-    options.title = L"Vokonote — 离线同声传译（SenseVoice + Silero VAD + opus-mt）";
+    options.title = L"Vokonote — 离线同声传译（Moonshine + Silero VAD + opus-mt）";
     // Prefer a generous window, but clamp it to the actual screen so the status
     // strip is never cut off by the display edge on small/remote desktops.
     UINT dpiX = 96, dpiY = 96;

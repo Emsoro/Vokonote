@@ -4,7 +4,7 @@
 
 .EXAMPLE
     .\build.ps1
-    配置并构建 Release 版本，产物在 build\Release\。
+    配置并构建 release 版本（Moonshine），产物在 release\。
 
 .EXAMPLE
     .\build.ps1 -Clean -SelfTest
@@ -32,8 +32,8 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 $root = Split-Path -Parent $MyInvocation.MyCommand.Definition
-$buildDir = Join-Path $root 'build'
-$exeDir = Join-Path $buildDir $Config
+$buildDir = Join-Path $root 'build\release'
+$exeDir = Join-Path $root 'release'
 $exe = Join-Path $exeDir 'Vokonote.exe'
 
 function Write-Step([string]$message) {
@@ -59,9 +59,8 @@ if (-not (Test-Path -LiteralPath $WuiRoot)) {
 
 # CMake 的 POST_BUILD 会复制这些文件；缺失会在编译时失败，提前给出提示。
 $requiredModels = @(
-    'models/SenseVoiceSmall-onnx/model_quant.onnx',
-    'models/SenseVoiceSmall-onnx/tokens.json',
-    'models/SenseVoiceSmall-onnx/am.mvn',
+    'models/MoonshineStreamingMedium/encoder_model_quantized.onnx',
+    'models/MoonshineStreamingMedium/decoder_model_merged_quantized.onnx',
     'models/silero-vad-onnx/silero_vad.onnx',
     'models/opus-mt-en-zh-onnx/onnx/encoder_model.onnx',
     'models/opus-mt-en-zh-onnx/onnx/decoder_model_merged.onnx',
@@ -77,9 +76,13 @@ if ($missing.Count -gt 0) {
 # ---------------------------------------------------------------------------
 # 配置 / 编译
 # ---------------------------------------------------------------------------
-if ($Clean -and (Test-Path -LiteralPath $buildDir)) {
-    Write-Step "清理 $buildDir"
-    Remove-Item -LiteralPath $buildDir -Recurse -Force
+if ($Clean) {
+    foreach ($dir in @($buildDir, $exeDir)) {
+        if (Test-Path -LiteralPath $dir) {
+            Write-Step "清理 $dir"
+            Remove-Item -LiteralPath $dir -Recurse -Force
+        }
+    }
 }
 
 # 旧缓存（例如项目从 ChatRepo 改名前的 build 目录）会让 CMake 直接报错，自动清理。
@@ -97,7 +100,9 @@ if (Test-Path -LiteralPath $cacheFile) {
 }
 
 $cmakeArgs = @('-S', $root, '-B', $buildDir, '-G', $Generator, '-A', $Platform,
-               "-DWUI_ROOT:PATH=$WuiRoot")
+               "-DWUI_ROOT:PATH=$WuiRoot",
+               "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE:PATH=$exeDir",
+               "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY:PATH=$exeDir")
 if ($UseVcpkgOrt) {
     if ([string]::IsNullOrWhiteSpace($VcpkgRoot)) {
         throw '使用 -UseVcpkgOrt 需要设置 VCPKG_ROOT 或传入 -VcpkgRoot。'
@@ -123,6 +128,7 @@ if (-not (Test-Path -LiteralPath $exe)) {
     throw "编译完成但未找到 $exe"
 }
 Write-Host "产物目录：$exeDir" -ForegroundColor Green
+Write-Host "ASR 后端：Moonshine streaming-medium" -ForegroundColor Green
 
 # ---------------------------------------------------------------------------
 # 可选：自检 / 启动

@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: MIT
-"""Download the three runtime models from ModelScope (魔搭社区).
+"""Download the VAD / translation runtime models from ModelScope (魔搭社区).
 
     python tools/fetch_models.py
 
-Only needed on the build/dev machine. The shipped application is pure C++ and
-reads the resulting files from ``models/`` at runtime; no Python is installed
-or required on customer machines.
+Moonshine is distributed through Hugging Face (see README) and is fetched
+separately. Only needed on the build/dev machine. The shipped application is
+pure C++ and reads the resulting files from ``models/`` at runtime; no Python
+is installed or required on customer machines.
 """
 
 from __future__ import annotations
@@ -18,11 +19,6 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 MODELS = ROOT / "models"
 
 JOBS = [
-    (
-        "iic/SenseVoiceSmall-onnx",
-        "SenseVoiceSmall-onnx",
-        ["model_quant.onnx", "tokens.json", "am.mvn", "config.yaml", "configuration.json"],
-    ),
     (
         "manyeyes/silero-vad-onnx",
         "silero-vad-onnx",

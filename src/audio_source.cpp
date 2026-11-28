@@ -165,6 +165,10 @@ void ConvertPacket(Stream& stream, const BYTE* data, UINT32 frames,
                    std::vector<float>& output) {
     std::vector<float> mono(frames);
     const size_t frameBytes = std::max<size_t>(1, stream.mix->nBlockAlign);
+    // WAVEFORMATEXTENSIBLE can report wValidBitsPerSample=24 with a 32-bit
+    // container. nBlockAlign then advances 4 bytes per channel while a naive
+    // 24-bit read advances 3, so multichannel captures drift out of alignment.
+    const size_t containerBytes = std::max<size_t>(1, frameBytes / stream.channels);
     for (UINT32 i = 0; i < frames; ++i) {
         const BYTE* frame = data + static_cast<size_t>(i) * frameBytes;
         float sum = 0.0f;
@@ -175,7 +179,7 @@ void ConvertPacket(Stream& stream, const BYTE* data, UINT32 frames,
             } else if (stream.bits == 16) {
                 value = reinterpret_cast<const int16_t*>(frame)[channel] / 32768.0f;
             } else if (stream.bits == 24) {
-                const BYTE* p = frame + static_cast<size_t>(channel) * 3;
+                const BYTE* p = frame + static_cast<size_t>(channel) * containerBytes;
                 int32_t raw = static_cast<int32_t>(p[0]) |
                               (static_cast<int32_t>(p[1]) << 8) |
                               (static_cast<int32_t>(p[2]) << 16);

@@ -19,12 +19,14 @@ public:
     CaptionRow() {
         Make("Meta", Meta);
         Make("En", En);
+        Make("HasEnglish", HasEnglish);
         Make("Zh", Zh);
         Make("IsLatest", IsLatest);
     }
 
     wui::ObservableProperty<std::wstring> Meta{"Meta", L""};
     wui::ObservableProperty<std::wstring> En{"En", L""};
+    wui::ObservableProperty<bool> HasEnglish{"HasEnglish", false};
     wui::ObservableProperty<std::wstring> Zh{"Zh", L""};
     wui::ObservableProperty<bool> IsLatest{"IsLatest", false};
 };
@@ -56,6 +58,10 @@ public:
     wui::ObservableProperty<std::wstring> ProgressText{"ProgressText", L"100%"};
     wui::ObservableProperty<double> ProgressPercent{"ProgressPercent", 1.0};
     wui::ObservableProperty<wui::RefPtr> Captions{"Captions"};
+    wui::ObservableProperty<double> CaptionScroll{"CaptionScroll", 0.0};
+    wui::ObservableProperty<double> CaptionScrollMax{"CaptionScrollMax", 0.0};
+    wui::ObservableProperty<double> CaptionViewportWidth{"CaptionViewportWidth", 0.0};
+    wui::ObservableProperty<double> CaptionItemHeight{"CaptionItemHeight", 56.0};
     wui::ObservableProperty<bool> IsMicSelected{"IsMicSelected", true};
     wui::ObservableProperty<bool> IsSystemSelected{"IsSystemSelected", false};
     wui::ObservableProperty<bool> IsBothSelected{"IsBothSelected", false};
@@ -84,6 +90,8 @@ private:
     void OnSourceChanged(const wui::Value& value);
     void OnSourceFlagsChanged(const wui::Value& value);
     void OnAutoTranslateChanged(const wui::Value& value);
+    void UpdateCaptionItemHeight();
+    void LogCaptionState(const char* event) const;
     void InitializeEngine();
 
     std::unique_ptr<it::Engine> engine_;
@@ -95,10 +103,20 @@ private:
     std::wstring sourceLog_;
     std::wstring targetLog_;
     std::wstring captionLog_;
+    // Sticky follow: only auto-scroll when the reader is already at the bottom.
+    // A wheel/drag away detaches; returning to the bottom re-attaches.
+    bool followCaptionEnd_ = true;
+    bool captionHeightDirty_ = true;
+    static constexpr size_t kCaptionHistoryLimit = 1000;
     int lastLevel_ = -1;
     bool lastSpeaking_ = false;
     int lastSegmentCount_ = -1;
     bool updatingSource_ = false;
+    // Last seen toggle states, used to tell which button the user just clicked
+    // (a new true) from one they unchecked; the selector is exclusive-or-none.
+    bool prevMic_ = true;
+    bool prevSystem_ = false;
+    bool prevBoth_ = false;
     std::vector<std::unique_ptr<wui::IPropertyObserver>> observers_;
 };
 

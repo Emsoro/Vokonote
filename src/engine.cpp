@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "engine.h"
 
-#include "sensevoice.h"
+#include "moonshine.h"
 #include "translator.h"
 #include "util.h"
 #include "vad.h"
@@ -28,7 +28,22 @@ constexpr size_t kPreRollSamples = 1600;  // 100 ms at 16 kHz
 constexpr size_t kPostRollSamples = 960;  // 60 ms
 constexpr size_t kMaxQueue = 3;
 
-// The SenseVoice language tag is not always present on short, VAD-cut
+// Make-up gain for quiet capture devices. Fbank scales float samples by 32768
+// and the model was trained on near-full-scale audio; a microphone usually
+// arrives far below that while loopback is already close to it. Boost only,
+// never attenuate, so loud system audio is left untouched.
+constexpr double kAgcTargetRms = 0.12;
+constexpr double kAgcGateRms = 0.006;  // do not amplify room noise during silence
+constexpr double kAgcMaxGain = 12.0;
+constexpr double kAgcAttack = 0.25;    // per 512-sample block
+constexpr double kAgcRelease = 0.02;
+
+std::unique_ptr<Asr> CreateAsr() {
+    Log("engine: ASR backend = Moonshine streaming-medium");
+    return std::make_unique<Moonshine>();
+}
+
+// The recogniser output is English; short VAD-cut utterances may still carry a
 // utterances (and this quantised ONNX export ignores the language input).
 // Decide from the text itself instead: translate only when it is English
 // without Chinese characters, so a Chinese utterance is never written twice.
@@ -99,7 +114,7 @@ bool ReadFloatWav(const std::string& path, std::vector<float>& pcm) {
 
 class Engine::Impl {
 public:
-    Impl() : vad_(std::make_unique<Vad>()), asr_(std::make_unique<SenseVoice>()),
+    Impl() : vad_(std::make_unique<Vad>()), asr_(CreateAsr()),
              translator_(std::make_unique<Translator>()),
              audio_(std::make_unique<AudioSource>()) {}
 
@@ -108,8 +123,9 @@ public:
             Log("engine: VAD init failed");
             return false;
         }
-        if (!asr_->Initialize(JoinPath(root, "SenseVoiceSmall-onnx"))) {
-            Log("engine: SenseVoice init failed");
+        const std::string asrDir = JoinPath(root, "MoonshineStreamingMedium");
+        if (!asr_->Initialize(asrDir)) {
+            Log("engine: ASR init failed: " + asrDir);
             return false;
         }
         if (!translator_->Initialize(JoinPath(root, "opus-mt-en-zh-onnx"))) {
@@ -183,18 +199,32 @@ public:
         dropCount_ = 0;
         flush_.store(false);
         level_.store(0.0);
+        agcGain_ = 1.0;
     }
 
     void PushAudio(const float* data, size_t count) {
         double sum = 0.0;
         for (size_t i = 0; i < count; ++i) sum += static_cast<double>(data[i]) * data[i];
         const double rms = count ? std::sqrt(sum / count) : 0.0;
+        // UI keeps showing the real input level; VAD and ASR get the gained copy.
         level_.store(std::min(1.0, rms * 8.0));
+
+        double wanted = 1.0;
+        if (rms > kAgcGateRms) wanted = std::min(kAgcMaxGain, kAgcTargetRms / rms);
+        wanted = std::max(1.0, wanted);
+        const double step = wanted > agcGain_ ? kAgcAttack : kAgcRelease;
+        agcGain_ += (wanted - agcGain_) * step;
+        const float gain = static_cast<float>(agcGain_);
+
+        std::vector<float> gained(count);
+        for (size_t i = 0; i < count; ++i) {
+            gained[i] = std::clamp(data[i] * gain, -1.0f, 1.0f);
+        }
         bool queued = false;
         {
             std::lock_guard<std::mutex> guard(audioMutex_);
             if (audioQueue_.size() <= 60) {
-                audioQueue_.emplace_back(data, data + count);
+                audioQueue_.emplace_back(std::move(gained));
                 queued = true;
             }
         }
@@ -369,7 +399,7 @@ private:
     };
 
     std::unique_ptr<Vad> vad_;
-    std::unique_ptr<SenseVoice> asr_;
+    std::unique_ptr<Asr> asr_;
     std::unique_ptr<Translator> translator_;
     std::unique_ptr<AudioSource> audio_;
     bool ready_ = false;
@@ -377,6 +407,7 @@ private:
     std::atomic<bool> flush_{false};
     std::atomic<bool> inSpeech_{false};
     std::atomic<double> level_{0.0};
+    double agcGain_ = 1.0;  // capture thread only
     std::atomic<int> segmentCount_{0};
     std::atomic<bool> autoTranslate_{true};
     ResultCallback callback_;

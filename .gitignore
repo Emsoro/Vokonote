@@ -3,6 +3,8 @@ models/
 
 # 构建产物
 build/
+release/
+releaseMoon/
 
 # 运行日志等临时文件
 *.log

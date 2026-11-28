@@ -1,9 +1,9 @@
-# Vokonote — 离线同声传译 v1.2.0
+# Vokonote — 离线同声传译 v1.3.0
 
 基于 **Werfs UI 框架 + ONNX Runtime C++** 的离线英→中同声传译软件。
 
 - 客户机**无需安装 Python / torch / transformers**，不联网
-- 语音识别：**SenseVoice-Small ONNX**（量化版）
+- 语音识别：**Moonshine streaming-medium ONNX**（int8 量化，英文）
 - 切句：**Silero VAD ONNX**
 - 翻译：**opus-mt-en-zh ONNX**
 - 音频来源：**麦克风 / 系统声音（WASAPI Loopback）/ 两者混合**
@@ -16,7 +16,7 @@
 
 ![Vokonote 架构图](assets/architecture.svg)
 
-> 音频采集 → VAD 切句 → SenseVoice 识别 → opus-mt 翻译 → ViewModel → WAML 界面，运行时零 Python、零网络。
+> 音频采集 → VAD 切句 → Moonshine 识别 → opus-mt 翻译 → ViewModel → WAML 界面，运行时零 Python、零网络。
 
 ---
 
@@ -37,10 +37,9 @@
 
 ```
 models/
-  SenseVoiceSmall-onnx/
-    model_quant.onnx
-    tokens.json
-    am.mvn
+  MoonshineStreamingMedium/
+    encoder_model_quantized.onnx
+    decoder_model_merged_quantized.onnx
   silero-vad-onnx/
     silero_vad.onnx
   opus-mt-en-zh-onnx/
@@ -63,13 +62,13 @@ python tools/make_vocab.py        # 生成 source_vocab.tsv / target_vocab.tsv
 
 > `tools/fetch_models.py` 是**唯一**的模型下载脚本；`tools/make_vocab.py` 只在方式 B 需要，用于把 SentencePiece 词表展平成 C++ 直接读取的 TSV。
 
-模型来源（魔搭社区）：
+模型来源：
 
 | 用途 | 仓库 |
 |---|---|
-| 语音识别 | `iic/SenseVoiceSmall-onnx` |
-| VAD | `manyeyes/silero-vad-onnx` |
-| 翻译 | `Xenova/opus-mt-en-zh` |
+| 语音识别 | `Immortalizer/moonshine-streaming-medium-onnx`（Hugging Face 镜像） |
+| VAD | `manyeyes/silero-vad-onnx`（魔搭社区） |
+| 翻译 | `Xenova/opus-mt-en-zh`（魔搭社区） |
 
 ---
 
@@ -102,14 +101,33 @@ vcpkg install onnxruntime:x64-windows-static
 
 这会用 `x64-windows-static` 工具链设置 `-DUSE_VCPKG_ORT=ON`，从 vcpkg 取静态 ORT，产物不再带 `onnxruntime.dll`，exe 也不再依赖 VC++ 运行库。未安装该 port 时保持默认的 `deps/onnxruntime` 动态库方案，构建不受影响。
 
-产物在 `build/Release/`：
+### 获取 Moonshine 识别模型
+
+默认识别后端是 **Moonshine streaming-medium（245M int8，英文）**，模型放到
+`models/MoonshineStreamingMedium/`：
+
+- `encoder_model_quantized.onnx`（约 135 MB）
+- `decoder_model_merged_quantized.onnx`（约 228 MB）
+- 来源：`https://hf-mirror.com/Immortalizer/moonshine-streaming-medium-onnx`
+
+解码词表 `resources/moonshine_vocab.tsv` 已随源码提供；如需重新生成：
+
+```powershell
+python tools/make_moonshine_vocab.py models/MoonshineStreamingMedium/tokenizer.json resources/moonshine_vocab.tsv
+```
+
+引擎固定使用 Moonshine：输入为 16 kHz mono float32，按 80 样本对齐，解码使用合并后的
+`use_cache_branch` 单图 decoder。
+
+产物在 `release/`：
 
 ```
 Vokonote.exe               # WAML 已作为 WAML_DOC 资源内嵌，无需附带 .waml
 VokonoteDiag.exe           # 启动失败诊断工具（静态 CRT，不依赖 VC++ 运行库）
 diag.ps1                   # 零依赖兜底诊断脚本（PowerShell）
 onnxruntime.dll
-models/                    # 仅包含运行时真正用到的 8 个模型文件 + test_output.wav
+moonshine_vocab.tsv
+models/                    # Moonshine 2 个文件 + VAD / 翻译模型 + test_output.wav
 ```
 
 WAML 在 `resources/Vokonote.waml`，编译时由 `app.rc` 嵌入 exe；开发机上可用 `WUI_WAML_DIR` 指向松散文件来调试界面。本项目只用 CPU EP，不需要 `onnxruntime_providers_shared.dll`（仅在多执行provider共享代码时才会用到），因此不再分发。
@@ -139,7 +157,7 @@ cd build\Release
   - 清空 / 测试音频 / 导出：普通灰白控件
   - 自动翻译：勾选框颜色可通过 WAML 的 `CheckColor` 设置（本项目为深灰）
 - 音频来源下拉框：麦克风 / 系统声音 / 两者混合（切换时自动重建采集流）
-- 字幕区：多行 `TextBox`，英文原文一行、中文译文换行跟在下面，`AutoScroll="ToEnd"` 自动滚到最新，滚动条同步跟随
+- 字幕区：结构化字幕列表，英文原文与中文译文分行显示；保留最近 1000 条，滚轮可查看历史，只有停在列表底部时才自动跟随最新
 - 底部状态区：输入电平条（浅灰）、VAD 状态（静音 / 检测到语音）、切句计数、延迟信息
 - **导出**：把字幕与英文原文写入 exe 同目录的 `字幕导出_yyyyMMdd_HHmmss.txt`
 - **测试音频**：用 `models/test_output.wav`（由 `output.aac` 转成 16 kHz WAV）走完整 VAD→ASR→翻译→UI 链路，无需麦克风即可验证
@@ -173,7 +191,7 @@ cd build\Release
 | `--selftest` 需要几秒 | 正常：自检同步加载模型后退出 |
 | “系统声音”启动失败 | 该设备不支持 WASAPI Loopback；改用麦克风或两者混合 |
 | 翻译为空 | 确认 `source_vocab.tsv` / `target_vocab.tsv` 存在（方式 B 需运行 `make_vocab.py`） |
-| 字幕没有滚到最新 | 确认 WAML 中 `AutoScroll="ToEnd"` 未被改动 |
+| 字幕没有滚到最新 | 先滚轮回到列表底部；若仍不跟随，检查 WAML 的 `CaptionScroll` / `CaptionScrollMax` 绑定 |
 
 ### 启动报 0xc0000142（应用程序无法正常启动）
 
@@ -216,10 +234,17 @@ powershell -ExecutionPolicy Bypass -File .\diag.ps1 --selftest
 
 - Werfs UI 框架：MIT
 - ONNX Runtime：MIT
-- SenseVoice / Silero VAD / opus-mt：各自模型许可，见魔搭社区仓库
+- Moonshine / Silero VAD / opus-mt：各自模型许可，见对应模型仓库
 - kaldi-native-fbank：Apache-2.0（仅作特征对齐参考，未链接）
 
-**版本：v1.2.0**
+**版本：v1.3.0**
+
+### v1.3.0 更新
+
+- 语音识别固定为 **Moonshine streaming-medium**，移除 SenseVoice 模型与后端代码
+- 移除 `releaseMoon` 双目录构建，`release/` 即为 Moonshine 版本
+- 字幕列表虚拟化滚动修复：满屏新增不再白屏，右侧新增滚动条，末行完整显示
+- 音频来源按钮改为互斥或全不选；未选择时停止采集
 
 ### v1.2.0 更新
 

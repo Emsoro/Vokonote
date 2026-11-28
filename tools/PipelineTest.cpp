@@ -4,7 +4,7 @@
 #include "audio_source.h"
 #include "engine.h"
 #include "fbank.h"
-#include "sensevoice.h"
+#include "moonshine.h"
 #include "tokenizer.h"
 #include "translator.h"
 #include "util.h"
@@ -141,25 +141,25 @@ int main(int argc, char** argv) {
         std::fflush(stdout);
     }
 
-    auto loadModels = [&](it::Vad& vad, it::SenseVoice& asr) {
+    auto loadModels = [&](it::Vad& vad, it::Moonshine& asr) {
         std::printf("initializing VAD...\n");
         std::fflush(stdout);
         vad.Initialize(it::JoinPath(root, "silero-vad-onnx/silero_vad.onnx"));
         std::printf("VAD ready\n");
         std::fflush(stdout);
-        std::printf("initializing SenseVoice...\n");
+        std::printf("initializing Moonshine...\n");
         std::fflush(stdout);
-        if (!asr.Initialize(it::JoinPath(root, "SenseVoiceSmall-onnx"))) {
-            std::printf("SenseVoice init failed\n");
+        if (!asr.Initialize(it::JoinPath(root, "MoonshineStreamingMedium"))) {
+            std::printf("Moonshine init failed\n");
             return false;
         }
-        std::printf("SenseVoice ready\n");
+        std::printf("Moonshine ready\n");
         std::fflush(stdout);
         return true;
     };
 
     it::Vad vad;
-    it::SenseVoice asr;
+    it::Moonshine asr;
     if (argc > 4 && std::string(argv[4]) == "--threaded") {
         std::thread worker([&] { loadModels(vad, asr); });
         std::printf("joining worker...\n");

@@ -133,7 +133,7 @@
               <TextBlock Text="让每一句话" FontSize="24" FontWeight="Bold" Foreground="#FFFFFFFF"
                          Margin="0,4,0,0"/>
               <TextBlock Text="都被听懂" FontSize="24" FontWeight="Bold" Foreground="#FFFFFFFF"/>
-              <TextBlock Text="SenseVoice · Silero VAD · opus-mt" FontSize="11"
+              <TextBlock Text="Moonshine · Silero VAD · opus-mt" FontSize="11"
                          Foreground="#FFB9BFD8" Margin="0,5,0,0"/>
               <TextBlock Text="纯本地运行，无需联网" FontSize="11" Foreground="#FFB9BFD8"/>
               <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,14,0,0">
@@ -204,20 +204,25 @@
           <Grid ColumnDefinitions="1*,auto">
             <TextBlock Text="实时字幕" FontSize="15" FontWeight="Bold" Foreground="{StaticResource Ink}"
                        VerticalAlignment="Center"/>
-            <TextBlock Grid.Column="1" Text="English → 中文 · 仅显示最新" FontSize="12"
+            <TextBlock Grid.Column="1" Text="English → 中文 · 滚轮看历史，回到底部自动跟随" FontSize="12"
                        Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
           </Grid>
-          <ListBox Grid.Row="1" ItemsSource="{Binding Captions}" ItemHeight="72" Margin="0,12,0,0">
+          <ListBox Grid.Row="1" ItemsSource="{Binding Captions}" AutoScroll="ToEnd"
+                   ItemHeight="{Binding CaptionItemHeight}" Margin="0,12,0,0"
+                   ViewportWidth="{Binding CaptionViewportWidth, Mode=TwoWay}"
+                   ScrollOffset="{Binding CaptionScroll, Mode=TwoWay}"
+                   ScrollMax="{Binding CaptionScrollMax, Mode=TwoWay}">
             <ListBox.ItemTemplate>
               <DataTemplate>
                 <Grid ColumnDefinitions="3,1*">
                   <Border Grid.Column="0" Width="3" Height="26" CornerRadius="2"
                           Background="{StaticResource LimeDeep}" VerticalAlignment="Top"
                           Visibility="{Binding IsLatest, Converter=BoolToVisibility}"/>
-                  <StackPanel Grid.Column="1" Spacing="3" Margin="12,0,0,0">
+                  <StackPanel Grid.Column="1" Spacing="2" Margin="12,0,0,0">
                     <TextBlock Text="{Binding Meta}" FontSize="10" Foreground="{StaticResource Meta}"/>
                     <TextBlock Text="{Binding En}" FontSize="12" Foreground="{StaticResource Muted}"
-                               TextWrapping="Wrap"/>
+                               TextWrapping="Wrap"
+                               Visibility="{Binding HasEnglish, Converter=BoolToVisibility}"/>
                     <TextBlock Text="{Binding Zh}" FontSize="17" FontWeight="Bold"
                                Foreground="{StaticResource Ink}" TextWrapping="Wrap"/>
                   </StackPanel>

@@ -34,9 +34,8 @@ Write-Log "user=$env:USERNAME computer=$env:COMPUTERNAME"
 $required = @(
     'Vokonote.exe',
     'onnxruntime.dll',
-    'models/SenseVoiceSmall-onnx/model_quant.onnx',
-    'models/SenseVoiceSmall-onnx/tokens.json',
-    'models/SenseVoiceSmall-onnx/am.mvn',
+    'models/MoonshineStreamingMedium/encoder_model_quantized.onnx',
+    'models/MoonshineStreamingMedium/decoder_model_merged_quantized.onnx',
     'models/silero-vad-onnx/silero_vad.onnx',
     'models/opus-mt-en-zh-onnx/onnx/encoder_model.onnx',
     'models/opus-mt-en-zh-onnx/onnx/decoder_model_merged.onnx',

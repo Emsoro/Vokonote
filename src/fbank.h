@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Log-mel filterbank features for SenseVoice: 16 kHz, 25 ms window, 10 ms hop,
+// Log-mel filterbank features (Kaldi-style): 16 kHz, 25 ms window, 10 ms hop,
 // 80 mel bins. Implemented in plain C++ so the runtime has no torch/kaldi/Python
 // dependency. Uses a radix-2 FFT with the frame zero-padded to 512 samples.
 #pragma once
@@ -23,7 +23,7 @@ public:
         while (fftSize_ < frameSize_) fftSize_ <<= 1;
         window_.resize(frameSize_);
         for (size_t i = 0; i < frameSize_; ++i) {
-            // Hamming, matching Kaldi's default window for SenseVoice.
+            // Hamming, matching Kaldi's default window.
             window_[i] = static_cast<float>(
                 0.54 - 0.46 * std::cos(2.0 * kPi * static_cast<double>(i) /
                                        (frameSize_ - 1)));

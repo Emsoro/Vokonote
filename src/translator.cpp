@@ -22,6 +22,24 @@ constexpr int kMaxSourceLength = 512;
 constexpr int64_t kEos = 0;
 constexpr int64_t kDecoderStart = 65000; // Marian's pad token, per config.json
 
+// Greedy decoding on very short inputs can get stuck repeating one phrase
+// instead of emitting EOS. Detect a short cycle (up to 4 tokens) once it has
+// appeared three times, so "hello" yields "你好" rather than 64 copies of it.
+size_t RepetitionPeriod(const std::vector<int64_t>& generated) {
+    const size_t count = generated.size();
+    for (size_t period = 1; period <= 4 && period * 3 <= count; ++period) {
+        bool repeated = true;
+        for (size_t i = count - period * 2; i + period <= count; ++i) {
+            if (generated[i] != generated[i - period]) {
+                repeated = false;
+                break;
+            }
+        }
+        if (repeated) return period;
+    }
+    return 0;
+}
+
 } // namespace
 
 class Translator::Impl {
@@ -88,7 +106,11 @@ public:
 
         std::vector<int64_t> generated;
         int64_t token = kDecoderStart;
-        for (int step = 0; step < kMaxLength; ++step) {
+        // Translation length is bounded by the source length; a one-word input
+        // that misses EOS must not run all the way to the 128-token cap.
+        const int maxSteps = std::min<int>(
+            kMaxLength, std::max<int>(8, static_cast<int>(length) * 4));
+        for (int step = 0; step < maxSteps; ++step) {
             const int64_t pastLength = step;
             const int64_t decoderPastShape[] = {1, kHeads, pastLength, kHeadDim};
             const int64_t encoderPastShape[] = {1, kHeads, length, kHeadDim};
@@ -145,6 +167,11 @@ public:
             token = best;
             if (token == kEos) break;
             generated.push_back(token);
+            if (const size_t period = RepetitionPeriod(generated); period > 0) {
+                // Keep one copy of the cycle and drop the repeated ones.
+                generated.resize(generated.size() - period * 2);
+                break;
+            }
 
             const size_t nextDecoderChunk =
                 static_cast<size_t>(kHeads * (step + 1) * kHeadDim);

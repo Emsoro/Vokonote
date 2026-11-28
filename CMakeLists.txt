@@ -3,11 +3,13 @@
 # The Werfs framework is consumed as source; nothing is installed on the
 # customer machine except the produced folder (exe + DLLs + WAML + models).
 cmake_minimum_required(VERSION 3.25)
-project(Vokonote VERSION 1.2.0 LANGUAGES CXX)
+project(Vokonote VERSION 1.3.0 LANGUAGES CXX)
 
 # 所有目标统一使用静态 CRT：exe 本身不再依赖 vcruntime140.dll / msvcp140.dll。
 # 注意 onnxruntime.dll 仍动态依赖 VC++ 运行库，目标机仍建议安装 VC++ 2015-2022 x64。
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
+
+# Moonshine is the only ASR backend; its runtime files are copied unconditionally.
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -89,10 +91,11 @@ set(APP_SRC
     ${WUI_ROOT}/samples/shared/SampleHost.cpp
     src/main.cpp
     src/VokonoteVm.cpp
+    src/asr.h
+    src/moonshine.cpp
     src/engine.cpp
     src/audio_source.cpp
     src/vad.cpp
-    src/sensevoice.cpp
     src/translator.cpp
     src/tokenizer.cpp
     src/onnx_model.cpp
@@ -130,13 +133,15 @@ endif()
 add_custom_command(TARGET Vokonote POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_CURRENT_SOURCE_DIR}/diag.ps1" "${OUT}")
+add_custom_command(TARGET Vokonote POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/resources/moonshine_vocab.tsv" "${OUT}")
 # Only the files the C++ runtime actually opens are shipped. Tokenizer sources
 # (source.spm / vocab.json / tokenizer.json, etc.) are build-time inputs for
 # tools/make_vocab.py and stay in the developer's models/ tree.
 set(RUNTIME_MODEL_FILES
-    SenseVoiceSmall-onnx/model_quant.onnx
-    SenseVoiceSmall-onnx/tokens.json
-    SenseVoiceSmall-onnx/am.mvn
+    MoonshineStreamingMedium/encoder_model_quantized.onnx
+    MoonshineStreamingMedium/decoder_model_merged_quantized.onnx
     silero-vad-onnx/silero_vad.onnx
     opus-mt-en-zh-onnx/onnx/encoder_model.onnx
     opus-mt-en-zh-onnx/onnx/decoder_model_merged.onnx
@@ -161,7 +166,7 @@ add_executable(PipelineTest
     tools/PipelineTest.cpp
     src/audio_source.cpp
     src/engine.cpp
-    src/sensevoice.cpp
+    src/moonshine.cpp
     src/translator.cpp
     src/tokenizer.cpp
     src/onnx_model.cpp

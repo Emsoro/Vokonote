@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "VokonoteVm.h"
 
+#include "Widget.h"
 #include "util.h"
 
 #include <algorithm>
@@ -26,6 +27,64 @@ public:
 private:
     std::function<void(const wui::Value&)> fn_;
 };
+
+// A recogniser result carrying any CJK ideograph is treated as Chinese: the
+// engine leaves such segments untranslated, so the text itself belongs on the
+// translation line instead of the English line.
+bool ContainsChinese(const std::wstring& text) {
+    for (const wchar_t ch : text) {
+        const unsigned int cp = static_cast<unsigned int>(ch);
+        if ((cp >= 0x3400 && cp <= 0x4DBF) ||  // CJK Extension A
+            (cp >= 0x4E00 && cp <= 0x9FFF) ||  // CJK Unified Ideographs
+            (cp >= 0xF900 && cp <= 0xFAFF)) {  // Compatibility Ideographs
+            return true;
+        }
+    }
+    return false;
+}
+
+// Mirrors the framework TextBlock's greedy wrap so a row height can be derived
+// from the same line breaks the paint code will use.
+size_t WrappedLineCount(const std::wstring& text, float fontSize, int weight, float maxWidth) {
+    wui::ITextService* svc = wui::TextSystem::Get();
+    if (!svc || maxWidth <= 0 || text.empty()) return 1;
+    size_t lines = 1;
+    std::wstring current;
+    size_t i = 0;
+    while (i <= text.size()) {
+        size_t end = i;
+        while (end < text.size() && text[end] != L' ' && text[end] != L'\n') ++end;
+        const std::wstring word = text.substr(i, end - i);
+        const bool newline = end < text.size() && text[end] == L'\n';
+        const std::wstring candidate = current.empty() ? word : current + L" " + word;
+        if (current.empty() || svc->Measure(candidate, fontSize, weight).w <= maxWidth) {
+            current = candidate;
+        } else {
+            ++lines;
+            current = word;
+        }
+        if (!current.empty() && svc->Measure(current, fontSize, weight).w > maxWidth) {
+            std::wstring piece;
+            for (const wchar_t ch : current) {
+                const std::wstring test = piece + ch;
+                if (!piece.empty() && svc->Measure(test, fontSize, weight).w > maxWidth) {
+                    ++lines;
+                    piece = std::wstring(1, ch);
+                } else {
+                    piece = test;
+                }
+            }
+            current = piece;
+        }
+        if (newline) {
+            ++lines;
+            current.clear();
+        }
+        if (end >= text.size()) break;
+        i = end + 1;
+    }
+    return lines;
+}
 
 } // namespace
 
@@ -56,6 +115,10 @@ VokonoteVm::VokonoteVm(bool loadInBackground)
     Make("ProgressText", ProgressText);
     Make("ProgressPercent", ProgressPercent);
     Make("Captions", Captions);
+    Make("CaptionScroll", CaptionScroll);
+    Make("CaptionScrollMax", CaptionScrollMax);
+    Make("CaptionViewportWidth", CaptionViewportWidth);
+    Make("CaptionItemHeight", CaptionItemHeight);
     Make("IsMicSelected", IsMicSelected);
     Make("IsSystemSelected", IsSystemSelected);
     Make("IsBothSelected", IsBothSelected);
@@ -85,6 +148,28 @@ VokonoteVm::VokonoteVm(bool loadInBackground)
     watch(IsSystemSelected, [this](const wui::Value&) { OnSourceFlagsChanged({}); });
     watch(IsBothSelected, [this](const wui::Value&) { OnSourceFlagsChanged({}); });
     watch(AutoTranslateEnabled, [this](const wui::Value&) { OnAutoTranslateChanged({}); });
+    watch(CaptionScroll, [this](const wui::Value& value) {
+        // The control publishes its offset here (wheel, drag or our own follow).
+        // Only a position at the end counts as "following"; anywhere else is the
+        // reader browsing history and must not be yanked back by new captions.
+        const double max = CaptionScrollMax.Get();
+        // Wheel and thumb drags rarely land on an exact pixel, so a small
+        // tolerance still counts as "parked at the end".
+        followCaptionEnd_ = max <= 0.0 || value.num >= max - 8.0;
+        LogCaptionState(followCaptionEnd_ ? "scroll@end" : "scroll");
+    });
+    watch(CaptionScrollMax, [this](const wui::Value&) {
+        // Logging only. Driving ScrollOffset from here created a feedback loop:
+        // setting 1e9 re-laid out the list, which published a different max,
+        // which set 1e9 again... The control now keeps toend on its own.
+        LogCaptionState("max");
+    });
+    watch(CaptionViewportWidth, [this](const wui::Value&) {
+        // The control publishes width from Arrange; writing ItemHeight here would
+        // invalidate layout from inside layout. Defer to the frame hook.
+        captionHeightDirty_ = true;
+        LogCaptionState("viewport");
+    });
 
     // Normal start: load models in the background so the window opens at once.
     // --selftest exits immediately, so it must finish loading synchronously
@@ -117,6 +202,53 @@ void VokonoteVm::InitializeEngine() {
     result.type = it::Engine::Result::Type::Status;
     result.message = message;
     PostResult(std::move(result));
+}
+
+void VokonoteVm::UpdateCaptionItemHeight() {
+    auto items = std::static_pointer_cast<wui::ObservableList<CaptionRow>>(Captions.Get());
+    wui::ITextService* svc = wui::TextSystem::Get();
+    const float metaH = svc ? svc->LineHeight(10.0f) : 13.0f;
+    const float enH = svc ? svc->LineHeight(12.0f) : 16.0f;
+    const float zhH = svc ? svc->LineHeight(17.0f) : 22.0f;
+    // Leave room for the StackPanel Spacing=2 and a bottom gap large enough for
+    // CJK descenders, otherwise the last translation line clips at the row edge.
+    float height = metaH + 2.0f + zhH + 6.0f;
+    if (items && CaptionViewportWidth.Get() > 0) {
+        // Text sits behind the row template's 3-dip accent column plus the
+        // StackPanel's 12-dip left margin; wrapping must use the same width as
+        // the TextBlocks or the estimate loses a line and the row clips.
+        const float textWidth = std::max(40.0f,
+                                         static_cast<float>(CaptionViewportWidth.Get()) - 15.0f);
+        for (size_t i = 0; i < items->Count(); ++i) {
+            const auto row = items->At(i);
+            if (!row) continue;
+            float rowHeight = metaH + 2.0f;
+            if (row->HasEnglish.Get()) {
+                const size_t lines = WrappedLineCount(row->En.Get(), 12.0f, wui::WeightNormal,
+                                                      textWidth);
+                rowHeight += static_cast<float>(lines) * enH + 2.0f;
+            }
+            const size_t zhLines = WrappedLineCount(row->Zh.Get(), 17.0f, wui::WeightBold,
+                                                    textWidth);
+            rowHeight += static_cast<float>(zhLines) * zhH + 6.0f;
+            height = std::max(height, rowHeight);
+        }
+    }
+    CaptionItemHeight.Set(std::ceil(static_cast<double>(height)));
+    LogCaptionState("height");
+}
+
+void VokonoteVm::LogCaptionState(const char* event) const {
+    size_t count = 0;
+    if (auto items = std::static_pointer_cast<wui::ObservableList<CaptionRow>>(Captions.Get())) {
+        count = items->Count();
+    }
+    it::Log(std::string("caption ") + event +
+            " count=" + std::to_string(count) +
+            " offset=" + std::to_string(CaptionScroll.Get()) +
+            " max=" + std::to_string(CaptionScrollMax.Get()) +
+            " rowH=" + std::to_string(CaptionItemHeight.Get()) +
+            " viewportW=" + std::to_string(CaptionViewportWidth.Get()));
 }
 
 void VokonoteVm::PostResult(it::Engine::Result result) {
@@ -154,6 +286,15 @@ bool VokonoteVm::DrainResults() {
         } else {
             const std::wstring source = it::Utf8ToWide(result.source);
             const std::wstring target = it::Utf8ToWide(result.target);
+            const bool sourceIsChinese = ContainsChinese(source);
+            const auto isBlank = [](const std::wstring& text) {
+                return text.find_first_not_of(L" \t\r\n") == std::wstring::npos;
+            };
+            const std::wstring enText = sourceIsChinese ? std::wstring() : source;
+            const std::wstring zhText = sourceIsChinese
+                                            ? source
+                                            : (target.empty() ? L"（无需翻译）" : target);
+            const bool hasVisibleText = !(isBlank(enText) && isBlank(zhText));
             sourceLog_ += source + L"\n";
             targetLog_ += target + L"\n";
             // Keep only the last dozen lines so the text blocks stay readable.
@@ -186,9 +327,11 @@ bool VokonoteVm::DrainResults() {
             trimCaption(captionLog_);
             CaptionText.Set(captionLog_);
 
-            // Structured rows for the redesigned caption list (latest four only).
+            // Structured rows for the redesigned caption list. Keep a bounded
+            // history so the control has something to scroll; the VM only follows
+            // new rows while the reader is still parked at the bottom.
             auto items = std::static_pointer_cast<wui::ObservableList<CaptionRow>>(Captions.Get());
-            if (items) {
+            if (items && hasVisibleText) {
                 if (items->Count() > 0) {
                     auto previous = items->At(items->Count() - 1);
                     if (previous) previous->IsLatest.Set(false);
@@ -198,18 +341,36 @@ bool VokonoteVm::DrainResults() {
                 std::tm local{};
                 localtime_s(&local, &now);
                 wchar_t stamp[48];
-                std::swprintf(stamp, 48, L"%02d:%02d:%02d · EN → ZH",
-                              local.tm_hour, local.tm_min, local.tm_sec);
+                std::swprintf(stamp, 48, L"%02d:%02d:%02d · %ls",
+                              local.tm_hour, local.tm_min, local.tm_sec,
+                              sourceIsChinese ? L"ZH" : L"EN → ZH");
                 row->Meta.Set(stamp);
-                row->En.Set(source);
-                row->Zh.Set(target.empty() ? L"（无需翻译）" : target);
+                row->HasEnglish.Set(!enText.empty());
+                row->En.Set(enText);
+                row->Zh.Set(zhText);
                 row->IsLatest.Set(true);
                 items->Add(row);
-                while (items->Count() > 4) items->RemoveAt(0);
+                LogCaptionState("add");
+                if (items->Count() > kCaptionHistoryLimit) {
+                    items->RemoveAt(0);
+                    // Dropping the oldest row shifts every visible row up by one.
+                    // Compensate only when browsing history; a follower is already
+                    // pinned to ScrollMax by the ScrollMax observer above.
+                    if (!followCaptionEnd_) {
+                        const double rowHeight = CaptionItemHeight.Get();
+                        const double offset = CaptionScroll.Get();
+                        if (offset > rowHeight)
+                            CaptionScroll.Set(offset - rowHeight);
+                        else
+                            CaptionScroll.Set(0.0);
+                    }
+                    LogCaptionState("trim");
+                }
+                UpdateCaptionItemHeight();
             }
 
             wchar_t buffer[192];
-            swprintf(buffer, 192, L"端到端 %llu ms · 丢句 %d · 模型 SenseVoice / opus-mt",
+            swprintf(buffer, 192, L"端到端 %llu ms · 丢句 %d · 模型 Moonshine / opus-mt",
                      static_cast<unsigned long long>(result.latencyMs), result.dropped);
             Detail.Set(buffer);
             wchar_t latency[32];
@@ -245,6 +406,10 @@ bool VokonoteVm::DrainResults() {
         SegmentCount.Set(segments);
         changed = true;
     }
+    if (captionHeightDirty_) {
+        captionHeightDirty_ = false;
+        UpdateCaptionItemHeight();
+    }
     return changed;
 }
 
@@ -253,8 +418,12 @@ void VokonoteVm::OnStart() {
         Status.Set(L"模型仍在加载，请稍候…");
         return;
     }
-    Status.Set(L"正在启动音频采集…");
     const int index = AudioSourceIndex.Get();
+    if (index < 0) {
+        Status.Set(L"请先选择音频来源");
+        return;
+    }
+    Status.Set(L"正在启动音频采集…");
     const auto kind = index == 0 ? it::AudioSource::Kind::Microphone
                                  : index == 1 ? it::AudioSource::Kind::System
                                               : it::AudioSource::Kind::Both;
@@ -294,6 +463,9 @@ void VokonoteVm::OnClear() {
     LatencyText.Set(L"—");
     auto items = std::static_pointer_cast<wui::ObservableList<CaptionRow>>(Captions.Get());
     if (items) items->Clear();
+    followCaptionEnd_ = true;
+    CaptionScroll.Set(0.0);
+    UpdateCaptionItemHeight();
 }
 
 void VokonoteVm::OnTestAudio() {
@@ -358,9 +530,19 @@ void VokonoteVm::OnSourceChanged(const wui::Value&) {
         IsBothSelected.Set(index == 2);
         updatingSource_ = false;
     }
+    const int index = AudioSourceIndex.Get();
+    if (index < 0) {
+        // No source selected: capture must stop, and starting is disabled.
+        if (engine_ && engine_->Running()) engine_->Stop();
+        CanStart.Set(false);
+        CanStop.Set(false);
+        ToggleText.Set(L"开始监听");
+        Status.Set(L"请先选择音频来源");
+        return;
+    }
+    CanStart.Set(engine_ && engine_->Ready());
     // Switching while listening restarts capture with the new source.
     if (engine_ && engine_->Running()) {
-        const int index = AudioSourceIndex.Get();
         const auto kind = index == 0 ? it::AudioSource::Kind::Microphone
                                      : index == 1 ? it::AudioSource::Kind::System
                                                   : it::AudioSource::Kind::Both;
@@ -377,14 +559,29 @@ void VokonoteVm::OnSourceChanged(const wui::Value&) {
 }
 
 void VokonoteVm::OnSourceFlagsChanged(const wui::Value&) {
+    const bool mic = IsMicSelected.Get();
+    const bool system = IsSystemSelected.Get();
+    const bool both = IsBothSelected.Get();
+    // Which button did the user just touch? A rising edge is a selection; a
+    // falling edge on the only lit button means "no source".
+    const int clicked = (both && !prevBoth_)    ? 2
+                        : (system && !prevSystem_) ? 1
+                        : (mic && !prevMic_)       ? 0
+                                                   : -1;
+    prevMic_ = mic;
+    prevSystem_ = system;
+    prevBoth_ = both;
     if (updatingSource_) return;
-    const int index = IsBothSelected.Get() ? 2 : (IsSystemSelected.Get() ? 1 : 0);
+
+    // Exclusive-or-none: at most one button may stay lit, and unchecking the
+    // lit one is allowed (no highlight, no capture source).
+    const int index = clicked >= 0 ? clicked : -1;
     updatingSource_ = true;
     IsMicSelected.Set(index == 0);
     IsSystemSelected.Set(index == 1);
     IsBothSelected.Set(index == 2);
     updatingSource_ = false;
-    AudioSourceIndex.Set(index); // triggers the existing restart logic
+    AudioSourceIndex.Set(index); // triggers restart/stop logic
 }
 
 void VokonoteVm::OnAutoTranslateChanged(const wui::Value&) {

@@ -19,7 +19,7 @@ bool ReadTextFile(const std::string& path, std::string& out);
 // process that has no console; safe to call from any thread.
 void Log(const std::string& line);
 
-// Removes the SenseVoice rich-text tags: <|en|><|NEUTRAL|><|withitn|>...
+// Removes legacy ASR rich-text tags (SenseVoice style): <|en|><|NEUTRAL|>...
 // Returns the language tag ("en", "zh", ...) and the plain text.
 struct AsrText {
     std::string language;
