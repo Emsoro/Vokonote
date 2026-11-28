@@ -12,6 +12,14 @@
 
 ---
 
+## 架构
+
+![Vokonote 架构图](assets/architecture.svg)
+
+> 音频采集 → VAD 切句 → SenseVoice 识别 → opus-mt 翻译 → ViewModel → WAML 界面，运行时零 Python、零网络。
+
+---
+
 ## 1. 获取模型
 
 ### 方式 A：网盘（推荐，开箱即用）
@@ -220,3 +228,11 @@ powershell -ExecutionPolicy Bypass -File .\diag.ps1 --selftest
 - 支持两种构建：默认动态 DLL 版（快速迭代）与 `-UseVcpkgOrt` 静态版（CRT + ONNX Runtime 全部静态链接，单 exe 交付）
 - 新增启动诊断：`VokonoteDiag.exe` / `diag.ps1`，启动失败（如 0xc0000142）时可生成系统/DLL/退出码日志
 - 绑定错误写入 `vokonote.log`，便于反馈界面问题
+
+---
+
+## 支持项目
+
+如果 Vokonote 对你有帮助，欢迎 star 或打赏支持后续更新：
+
+![赞赏码](assets/Donate.jpg)
