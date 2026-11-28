@@ -87,12 +87,15 @@ cmake --build build --config Release
 
 ```
 Vokonote.exe               # WAML 已作为 WAML_DOC 资源内嵌，无需附带 .waml
-VokonoteDiag.exe           # 启动失败诊断工具（控制台程序）
+VokonoteDiag.exe           # 启动失败诊断工具（静态 CRT，不依赖 VC++ 运行库）
+diag.ps1                   # 零依赖兜底诊断脚本（PowerShell）
 onnxruntime.dll
 models/                    # 仅包含运行时真正用到的 8 个模型文件 + test_output.wav
 ```
 
 WAML 在 `resources/Vokonote.waml`，编译时由 `app.rc` 嵌入 exe；开发机上可用 `WUI_WAML_DIR` 指向松散文件来调试界面。本项目只用 CPU EP，不需要 `onnxruntime_providers_shared.dll`（仅在多执行provider共享代码时才会用到），因此不再分发。
+
+`Vokonote.exe` 与 `VokonoteDiag.exe` 均使用静态 CRT（`/MT`），不再依赖 `vcruntime140.dll` / `msvcp140.dll`。但 `onnxruntime.dll` 本身仍动态依赖 VC++ 运行库，目标机仍建议安装 **VC++ 2015–2022 x64** 运行库；要彻底去掉该依赖，需要改用静态版 ONNX Runtime（需从源码编译静态库）。
 
 CMake 只复制运行时需要的文件；`source.spm` / `vocab.json` / `tokenizer.json` 等构建期输入保留在开发机的 `models/` 里，不随程序分发。以前用于验证的 `test_en.wav`、`test_zh.wav`、`test_ja.wav` 已清理。
 
@@ -169,6 +172,14 @@ cd build\Release
 - `Vokonote.exe` 的退出码（0xc0000142 会附带原因提示）
 
 把该日志发回即可定位。常见原因是目标机器缺少 **VC++ 2015–2022 x64 运行库**，或目录中混入了不兼容/残留的 DLL。
+
+如果 `VokonoteDiag.exe` 本身也报 0xc0000142（说明系统缺少 VC++ 运行库），请改用同目录的零依赖 PowerShell 脚本：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\diag.ps1 --selftest
+```
+
+它写出 `vokonote_diag_ps.log`，内容同样包含系统信息、文件检查、系统 VC++ 运行库是否存在以及目标进程退出码。脚本自身不需要 VC++ 运行库（只需系统自带 PowerShell）。
 
 ---
 

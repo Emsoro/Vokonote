@@ -5,6 +5,10 @@
 cmake_minimum_required(VERSION 3.25)
 project(Vokonote LANGUAGES CXX)
 
+# 所有目标统一使用静态 CRT：exe 本身不再依赖 vcruntime140.dll / msvcp140.dll。
+# 注意 onnxruntime.dll 仍动态依赖 VC++ 运行库，目标机仍建议安装 VC++ 2015-2022 x64。
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -104,6 +108,9 @@ set(OUT "$<TARGET_FILE_DIR:Vokonote>")
 add_custom_command(TARGET Vokonote POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${ORT_DIR}/lib/onnxruntime.dll" "${OUT}")
+add_custom_command(TARGET Vokonote POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/diag.ps1" "${OUT}")
 # Only the files the C++ runtime actually opens are shipped. Tokenizer sources
 # (source.spm / vocab.json / tokenizer.json, etc.) are build-time inputs for
 # tools/make_vocab.py and stay in the developer's models/ tree.
