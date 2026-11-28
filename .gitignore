@@ -10,3 +10,6 @@ build/
 # Python 缓存
 __pycache__/
 *.pyc
+
+# 推广文稿（CSDN / 知乎），不入库
+docs/
