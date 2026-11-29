@@ -1,12 +1,13 @@
 <?waml version="0.1"?>
 <!-- Vokonote — layout mirrored from VokonoteWPF/MainWindow.xaml. Bindings resolve on VokonoteVm. -->
 <Page Background="#FFE8EAF4" Padding="0">
-  <Grid Margin="22,14,22,14" RowDefinitions="56,*,82">
+  <Grid Margin="22,8,22,14" RowDefinitions="52,*,128">
 
     <ResourceDictionary>
       <Color x:Key="Navy">#FF232949</Color>
       <Color x:Key="Lime">#FFC9FF1A</Color>
       <Color x:Key="LimeDeep">#FF9FD900</Color>
+      <Color x:Key="DeepGreen">#FF1F6B3B</Color>
       <Color x:Key="CardBg">#FFFFFFFF</Color>
       <Color x:Key="Ink">#FF23273D</Color>
       <Color x:Key="Muted">#FF7E849B</Color>
@@ -133,7 +134,7 @@
               <TextBlock Text="让每一句话" FontSize="24" FontWeight="Bold" Foreground="#FFFFFFFF"
                          Margin="0,4,0,0"/>
               <TextBlock Text="都被听懂" FontSize="24" FontWeight="Bold" Foreground="#FFFFFFFF"/>
-              <TextBlock Text="Moonshine · Silero VAD · opus-mt" FontSize="11"
+              <TextBlock Text="Moonshine · Silero VAD · Opus-MT" FontSize="11"
                          Foreground="#FFB9BFD8" Margin="0,5,0,0"/>
               <TextBlock Text="纯本地运行，无需联网" FontSize="11" Foreground="#FFB9BFD8"/>
               <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,14,0,0">
@@ -236,23 +237,31 @@
 
     <!-- ============ Row 2: status strip (WPF 82) ============ -->
     <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="18,14,18,14">
-      <Grid ColumnDefinitions="1.5*,1*,1*,1*">
-        <StackPanel Grid.Column="0" Spacing="4">
-          <TextBlock Text="输入电平" Style="{StaticResource StatLabel}"/>
-          <ProgressBar Value="{Binding Level}" Height="7" Margin="0,9,0,0"
-                       Foreground="{StaticResource LimeDeep}"/>
+      <Grid ColumnDefinitions="30*,70*">
+        <StackPanel Grid.Column="0" Spacing="5">
+          <TextBlock Text="检测电平" Style="{StaticResource StatLabel}"/>
+          <ProgressBar Value="{Binding Level}" Height="7" Foreground="{StaticResource LimeDeep}"/>
+          <TextBlock Text="{Binding LevelText}" FontSize="11" Foreground="{StaticResource Muted}"
+                     Margin="0,2,0,0"/>
+          <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,2,0,0">
+            <TextBlock Text="断词数" FontSize="10" Foreground="{StaticResource Muted}"
+                       VerticalAlignment="Center"/>
+            <TextBlock Text="{Binding SegmentCount}" FontSize="12" FontWeight="Bold"
+                       Foreground="{StaticResource Navy}" VerticalAlignment="Center"/>
+            <TextBlock Text="检测状态" FontSize="10" Foreground="{StaticResource Muted}"
+                       VerticalAlignment="Center" Margin="8,0,0,0"/>
+            <TextBlock Text="{Binding VadStatus}" FontSize="12" Foreground="{StaticResource Navy}"
+                       VerticalAlignment="Center"/>
+            <TextBlock Text="端到端延迟" FontSize="10" Foreground="{StaticResource Muted}"
+                       VerticalAlignment="Center" Margin="8,0,0,0"/>
+            <TextBlock Text="{Binding LatencyText}" FontSize="12" FontWeight="Bold"
+                       Foreground="{StaticResource Navy}" VerticalAlignment="Center"/>
+          </StackPanel>
         </StackPanel>
-        <StackPanel Grid.Column="1" Spacing="4">
-          <TextBlock Text="VAD 状态" Style="{StaticResource StatLabel}"/>
-          <TextBlock Text="{Binding VadStatus}" Style="{StaticResource StatValue}" Margin="0,5,0,0"/>
-        </StackPanel>
-        <StackPanel Grid.Column="2" Spacing="4">
-          <TextBlock Text="切句计数" Style="{StaticResource StatLabel}"/>
-          <TextBlock Text="{Binding SegmentCount}" Style="{StaticResource StatValue}" Margin="0,5,0,0"/>
-        </StackPanel>
-        <StackPanel Grid.Column="3" Spacing="4">
-          <TextBlock Text="端到端延迟" Style="{StaticResource StatLabel}"/>
-          <TextBlock Text="{Binding LatencyText}" Style="{StaticResource StatValue}" Margin="0,5,0,0"/>
+        <StackPanel Grid.Column="1" Spacing="4" Margin="20,0,0,0">
+          <TextBlock Text="实时预览" Style="{StaticResource StatLabel}"/>
+          <TextBlock Text="{Binding PartialText}" FontSize="14" Foreground="{StaticResource DeepGreen}"
+                     TextWrapping="Wrap" Visibility="{Binding HasPartial, Converter=BoolToVisibility}"/>
         </StackPanel>
       </Grid>
     </Border>

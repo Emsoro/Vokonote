@@ -1,11 +1,11 @@
-# Vokonote — 离线同声传译 v1.3.0
+# Vokonote — 离线同声传译 v1.4.0
 
 基于 **Werfs UI 框架 + ONNX Runtime C++** 的离线英→中同声传译软件。
 
 - 客户机**无需安装 Python / torch / transformers**，不联网
 - 语音识别：**Moonshine streaming-medium ONNX**（int8 量化，仅支持英文）
 - 切句：**Silero VAD ONNX**
-- 翻译：**opus-mt-en-zh ONNX**
+- 翻译：**Opus-MT**（`opus-mt-en-zh` ONNX）
 - 音频来源：**麦克风 / 系统声音（WASAPI Loopback）/ 两者混合**
 - UI：WAML 声明式界面 + C++20 MVVM，自绘、高 DPI
 - 源码：https://gitee.com/masonwu21/Vokonote.git （`models/`、`build/` 与日志不入库，模型按下方方式获取）
@@ -16,7 +16,7 @@
 
 ![Vokonote 架构图](assets/architecture.svg)
 
-> 音频采集 → VAD 切句 → Moonshine 识别 → opus-mt 翻译 → ViewModel → WAML 界面，运行时零 Python、零网络。
+> 音频采集 → VAD 切句 → Moonshine 识别 → Opus-MT 翻译 → ViewModel → WAML 界面，运行时零 Python、零网络。
 
 ---
 
@@ -56,7 +56,7 @@ models/
 
 ```powershell
 python -m pip install modelscope huggingface_hub sentencepiece
-python tools/fetch_models.py      # 下载 Moonshine / VAD / opus-mt 到 models/，并生成 Moonshine 词表
+python tools/fetch_models.py      # 下载 Moonshine / VAD / Opus-MT 到 models/，并生成 Moonshine 词表
 python tools/make_vocab.py        # 生成 source_vocab.tsv / target_vocab.tsv（翻译模型）
 ```
 
@@ -143,12 +143,12 @@ CMake 只复制运行时需要的文件；`source.spm` / `vocab.json` / `tokeniz
 开发机：
 
 ```powershell
-cd build\Release
+cd release
 .\Vokonote.exe
 .\Vokonote.exe --selftest     # 无窗口自检：编译 WAML、同步加载模型、画一帧
 ```
 
-**客户机部署**：复制整个 `build/Release/` 目录，双击 `Vokonote.exe`。无需 Python、pip、网络或环境变量。
+**客户机部署**：复制整个 `release/` 目录，双击 `Vokonote.exe`。无需 Python、pip、网络或环境变量。
 
 ### 界面说明
 
@@ -157,8 +157,9 @@ cd build\Release
   - 清空 / 测试音频 / 导出：普通灰白控件
   - 自动翻译：勾选框颜色可通过 WAML 的 `CheckColor` 设置（本项目为深灰）
 - 音频来源下拉框：麦克风 / 系统声音 / 两者混合（切换时自动重建采集流）
-- 字幕区：结构化字幕列表，英文原文与中文译文分行显示；保留最近 1000 条，滚轮可查看历史，只有停在列表底部时才自动跟随最新
-- 底部状态区：输入电平条（浅灰）、VAD 状态（静音 / 检测到语音）、切句计数、延迟信息
+- 字幕区：结构化字幕列表，英文原文与中文译文分行显示；保留最近 1000 条，滚轮可查看历史，只有停在列表底部时才自动跟随最新（`AutoScroll="ToEnd"`）
+- 实时预览：底部状态条右侧以深绿色显示正在识别的英文初稿，约 1.5 秒刷新一次；最终长窗口结果出来后自动清除并落入字幕列表
+- 底部状态区：左侧为检测电平（电平条 + `输入电平 xx%`）及断词数 / 检测状态 / 端到端延迟，右侧为宽区域实时预览
 - **导出**：把字幕与英文原文写入 exe 同目录的 `字幕导出_yyyyMMdd_HHmmss.txt`
 - **测试音频**：用 `models/test_output.wav`（由 `output.aac` 转成 16 kHz WAV）走完整 VAD→ASR→翻译→UI 链路，无需麦克风即可验证
 
@@ -167,15 +168,16 @@ cd build\Release
 - 英文句子 → 显示英文原文 + 中文译文
 - 中文句子 → 只显示一行中文，不重复“翻译”
 - 日文 / 韩文 / 粤语等误识别片段 → 直接丢弃，不上屏
+- 实时预览只显示英文原文，不翻译；它与最终字幕可能不同，最终以长窗口结果为准
 
 ---
 
 ## 4. 开发机自检工具
 
 ```powershell
-.\build\Release\PipelineTest.exe models models\test_output.wav                 # VAD + ASR + 翻译
-.\build\Release\PipelineTest.exe --engine-file models\test_output.wav          # 完整 Engine 回调链路
-.\build\Release\PipelineTest.exe --audio-test micro / system / both            # 三种音频来源
+.\release\PipelineTest.exe models models\test_output.wav                 # VAD + ASR + 翻译
+.\release\PipelineTest.exe --engine-file models\test_output.wav          # 完整 Engine 回调链路（含实时预览）
+.\release\PipelineTest.exe --audio-test micro / system / both            # 三种音频来源
 ```
 
 `vokonote.log` 写在 exe 同目录，记录模型加载、VAD 切句和跳过的片段。
@@ -192,6 +194,7 @@ cd build\Release
 | “系统声音”启动失败 | 该设备不支持 WASAPI Loopback；改用麦克风或两者混合 |
 | 翻译为空 | 确认 `source_vocab.tsv` / `target_vocab.tsv` 存在（方式 B 需运行 `make_vocab.py`） |
 | 字幕没有滚到最新 | 先滚轮回到列表底部；若仍不跟随，检查 WAML 的 `CaptionScroll` / `CaptionScrollMax` 绑定 |
+| 预览文字和最终字幕不一样 | 正常：预览是短窗口英文初稿，最终字幕取长窗口结果并翻译；预览会在最终字幕出现时清除 |
 
 ### 启动报 0xc0000142（应用程序无法正常启动）
 
@@ -222,11 +225,13 @@ powershell -ExecutionPolicy Bypass -File .\diag.ps1 --selftest
 
 ## 6. Werfs 框架改动
 
-本项目使用了 `D:\Cplusplus\Werfs`，并在框架里做了三处通用修复/增强：
+本项目使用了 `D:\Cplusplus\Werfs`，并在框架里做了五处通用修复/增强：
 
 1. `Grid::Arrange`：star 行列在父容器给的空间小于测量值时也能收缩，避免多行 TextBox 顶掉底部状态栏
 2. `TextBox::OnPaint`：`AutoScroll=ToEnd` 时文字与滚动条滑块使用同一 `scrollOffset_`，保持同步
 3. `CheckBox`：新增 `CheckColor` 属性，可单独设置勾选框颜色（默认仍为主题 Accent）
+4. `ListBox`：新增 `AutoScroll="None|ToEnd"`，默认从第一行显示；Vokonote 字幕列表显式设为 `ToEnd`，只在用户停在底部时跟随最新
+5. `ProgressRing`：改为平滑绘制，部分环用 180 段短弦，满环用两个抗锯齿椭圆；Werfs 自测断言同步更新
 
 ---
 
@@ -234,10 +239,18 @@ powershell -ExecutionPolicy Bypass -File .\diag.ps1 --selftest
 
 - Werfs UI 框架：MIT
 - ONNX Runtime：MIT
-- Moonshine / Silero VAD / opus-mt：各自模型许可，见对应模型仓库
+- Moonshine / Silero VAD / Opus-MT：各自模型许可，见对应模型仓库
 - kaldi-native-fbank：Apache-2.0（仅作特征对齐参考，未链接）
 
-**版本：v1.3.0**
+**版本：v1.4.0**
+
+### v1.4.0 更新
+
+- VAD 改用迟滞阈值与更长上下文，长窗口识别准确率接近整段送模，减少句中硬切
+- 增加短窗口实时预览：约 1.5 秒出英文初稿，最终长窗口结果再进入字幕并翻译
+- 状态条重排：左侧检测电平 / 断词数 / 检测状态 / 端到端延迟，右侧宽区域显示深绿色实时预览；底部卡片增高以容纳 4 行预览
+- 标题栏简化为 `Vokonote — 离线同声传译`，界面模型展示名统一为 **Opus-MT**
+- 修复单句识别失败时“开始监听”按钮被误恢复的问题，会话阶段现在由状态显式携带
 
 ### v1.3.0 更新
 

@@ -13,10 +13,15 @@ namespace it {
 class Engine final {
 public:
     struct Result {
-        enum class Type { Segment, Status } type = Type::Status;
+        enum class Type { Segment, Partial, Status } type = Type::Status;
+        // Whether the listening session is still active when this status is
+        // emitted. The UI must not infer that from the message text: a single
+        // failed segment is transient and must leave Start/Stop untouched.
+        enum class StatusPhase { Info, Active, Inactive, Error };
         std::string source;   // recognised English (or passthrough Chinese)
         std::string target;   // translated Chinese
         std::string message;  // status text
+        StatusPhase phase = StatusPhase::Info;
         double latencyMs = 0.0;
         int dropped = 0;
     };

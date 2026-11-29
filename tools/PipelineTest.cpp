@@ -69,6 +69,8 @@ int main(int argc, char** argv) {
             [](it::Engine::Result result) {
                 if (result.type == it::Engine::Result::Type::Status) {
                     std::printf("[STATUS] %s\n", result.message.c_str());
+                } else if (result.type == it::Engine::Result::Type::Partial) {
+                    std::printf("[PARTIAL] %s\n", result.source.c_str());
                 } else {
                     std::printf("[SEGMENT] src=%s\n[TRANSLATION] %s\n",
                                 result.source.c_str(), result.target.c_str());

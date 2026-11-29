@@ -109,6 +109,8 @@ VokonoteVm::VokonoteVm(bool loadInBackground)
     Make("SourceText", SourceText);
     Make("TargetText", TargetText);
     Make("CaptionText", CaptionText);
+    Make("PartialText", PartialText);
+    Make("HasPartial", HasPartial);
     Make("Detail", Detail);
     Make("ToggleText", ToggleText);
     Make("LatencyText", LatencyText);
@@ -201,7 +203,16 @@ void VokonoteVm::InitializeEngine() {
     it::Engine::Result result;
     result.type = it::Engine::Result::Type::Status;
     result.message = message;
+    result.phase = ok ? it::Engine::Result::StatusPhase::Info
+                      : it::Engine::Result::StatusPhase::Error;
     PostResult(std::move(result));
+}
+
+void VokonoteVm::ClearPartial() {
+    if (HasPartial.Get()) {
+        PartialText.Set(L"");
+        HasPartial.Set(false);
+    }
 }
 
 void VokonoteVm::UpdateCaptionItemHeight() {
@@ -272,18 +283,38 @@ bool VokonoteVm::DrainResults() {
         if (result.type == it::Engine::Result::Type::Status) {
             Status.Set(it::Utf8ToWide(result.message));
             ListeningProgress.Set(0.0);
-            const std::string& message = result.message;
-            if (message.find("正在监听") != std::string::npos ||
-                message.find("正在播放测试音频") != std::string::npos) {
+            using Phase = it::Engine::Result::StatusPhase;
+            const bool readyToStart = engine_ && engine_->Ready() &&
+                                      AudioSourceIndex.Get() >= 0;
+            // Button state follows the session phase carried by the status,
+            // not words in the message. "识别失败" is a skipped segment while
+            // capture is still running, so Start must stay disabled.
+            switch (result.phase) {
+            case Phase::Active:
                 CanStart.Set(false);
                 CanStop.Set(true);
-            } else if (message.find("完成") != std::string::npos ||
-                message.find("停止") != std::string::npos ||
-                message.find("失败") != std::string::npos) {
-                CanStart.Set(true);
+                ToggleText.Set(L"停止");
+                break;
+            case Phase::Inactive:
+            case Phase::Error:
+                CanStart.Set(readyToStart);
                 CanStop.Set(false);
+                ToggleText.Set(L"开始监听");
+                break;
+            case Phase::Info:
+            default: {
+                const bool running = engine_ && engine_->Running();
+                CanStop.Set(running);
+                CanStart.Set(!running && readyToStart);
+                ToggleText.Set(running ? L"停止" : L"开始监听");
+                break;
             }
+            }
+        } else if (result.type == it::Engine::Result::Type::Partial) {
+            PartialText.Set(it::Utf8ToWide(result.source));
+            HasPartial.Set(true);
         } else {
+            ClearPartial();
             const std::wstring source = it::Utf8ToWide(result.source);
             const std::wstring target = it::Utf8ToWide(result.target);
             const bool sourceIsChinese = ContainsChinese(source);
@@ -370,7 +401,7 @@ bool VokonoteVm::DrainResults() {
             }
 
             wchar_t buffer[192];
-            swprintf(buffer, 192, L"端到端 %llu ms · 丢句 %d · 模型 Moonshine / opus-mt",
+            swprintf(buffer, 192, L"端到端 %llu ms · 丢句 %d · 模型 Moonshine / Opus-MT",
                      static_cast<unsigned long long>(result.latencyMs), result.dropped);
             Detail.Set(buffer);
             wchar_t latency[32];
@@ -418,6 +449,7 @@ void VokonoteVm::OnStart() {
         Status.Set(L"模型仍在加载，请稍候…");
         return;
     }
+    ClearPartial();
     const int index = AudioSourceIndex.Get();
     if (index < 0) {
         Status.Set(L"请先选择音频来源");
@@ -444,6 +476,7 @@ void VokonoteVm::OnStart() {
 }
 
 void VokonoteVm::OnStop() {
+    ClearPartial();
     engine_->Stop();
     Status.Set(L"已停止");
     ListeningProgress.Set(0.0);
@@ -453,6 +486,7 @@ void VokonoteVm::OnStop() {
 }
 
 void VokonoteVm::OnClear() {
+    ClearPartial();
     sourceLog_.clear();
     targetLog_.clear();
     captionLog_.clear();
@@ -473,6 +507,7 @@ void VokonoteVm::OnTestAudio() {
         Status.Set(L"模型仍在加载，请稍候…");
         return;
     }
+    ClearPartial();
     const std::string path = it::JoinPath(it::ExeDirUtf8(),
                                           "models/test_output.wav");
     Status.Set(L"正在载入测试音频…");
@@ -533,6 +568,7 @@ void VokonoteVm::OnSourceChanged(const wui::Value&) {
     const int index = AudioSourceIndex.Get();
     if (index < 0) {
         // No source selected: capture must stop, and starting is disabled.
+        ClearPartial();
         if (engine_ && engine_->Running()) engine_->Stop();
         CanStart.Set(false);
         CanStop.Set(false);

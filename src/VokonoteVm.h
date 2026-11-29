@@ -52,6 +52,8 @@ public:
     wui::ObservableProperty<std::wstring> SourceText{"SourceText", L""};
     wui::ObservableProperty<std::wstring> TargetText{"TargetText", L""};
     wui::ObservableProperty<std::wstring> CaptionText{"CaptionText", L""};
+    wui::ObservableProperty<std::wstring> PartialText{"PartialText", L""};
+    wui::ObservableProperty<bool> HasPartial{"HasPartial", false};
     wui::ObservableProperty<std::wstring> Detail{"Detail", L""};
     wui::ObservableProperty<std::wstring> ToggleText{"ToggleText", L"开始监听"};
     wui::ObservableProperty<std::wstring> LatencyText{"LatencyText", L"—"};
@@ -91,6 +93,7 @@ private:
     void OnSourceFlagsChanged(const wui::Value& value);
     void OnAutoTranslateChanged(const wui::Value& value);
     void UpdateCaptionItemHeight();
+    void ClearPartial();
     void LogCaptionState(const char* event) const;
     void InitializeEngine();
 

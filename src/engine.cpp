@@ -20,13 +20,23 @@
 namespace it {
 namespace {
 
-constexpr float kVadThreshold = 0.5f;
-constexpr size_t kSilenceBlocks = 9;   // ~288 ms at 32 ms/block
+// Moonshine's encoder consumes 80-sample frames and pools 4 of them into one
+// hidden state (~20 ms), so it is happiest with a little real silence on both
+// sides of the words. Aggressive VAD cutting used to chop sentences mid-word
+// and lose that context. Use hysteresis and longer padding instead: start on a
+// confident speech probability, keep the segment until the probability stays
+// low for a while, and let the model see the natural silence around it.
+constexpr float kVadStartThreshold = 0.50f;
+constexpr float kVadEndThreshold = 0.35f;
+constexpr size_t kSilenceBlocks = 38;   // ~1.2 s: only a real pause ends a short segment
 constexpr size_t kMinSpeechBlocks = 6;  // ~192 ms; very short slices are often misrecognised
-constexpr size_t kMaxSpeechBlocks = 250; // ~8 s
-constexpr size_t kPreRollSamples = 1600;  // 100 ms at 16 kHz
-constexpr size_t kPostRollSamples = 960;  // 60 ms
+constexpr size_t kMaxSpeechBlocks = 500; // ~16 s: prefer whole clauses over mid-sentence cuts
+constexpr size_t kPreRollSamples = 9600;  // 600 ms left context at 16 kHz
+constexpr size_t kPostRollSamples = 6400; // 400 ms right context
 constexpr size_t kMaxQueue = 3;
+// Long final windows keep accuracy; short snapshots give the user early text.
+constexpr size_t kPartialBlocks = 48;        // ~1.5 s of speech between previews
+constexpr size_t kMinPartialSamples = 16000; // do not preview anything shorter than 1 s
 
 // Make-up gain for quiet capture devices. Fbank scales float samples by 32768
 // and the model was trained on near-full-scale audio; a microphone usually
@@ -155,7 +165,7 @@ public:
             inferThread_.join();
             return false;
         }
-        EmitStatus("正在监听…（等待语音）");
+        EmitStatus("正在监听…（等待语音）", Result::StatusPhase::Active);
         return true;
     }
 
@@ -182,19 +192,21 @@ public:
             }
             flush_.store(true);
             audioCv_.notify_all();
-            EmitStatus("测试音频播放完成");
+            EmitStatus("测试音频播放完成", Result::StatusPhase::Inactive);
         });
-        EmitStatus("正在播放测试音频…");
+        EmitStatus("正在播放测试音频…", Result::StatusPhase::Active);
         return true;
     }
 
     void ResetState() {
         audioQueue_.clear();
         segmentQueue_.clear();
+        partialQueue_.clear();
         vad_->ResetState();
         segments_ = std::deque<float>();
         speechBlocks_ = 0;
         silenceBlocks_ = 0;
+        partialBlocks_ = 0;
         inSpeech_.store(false);
         dropCount_ = 0;
         flush_.store(false);
@@ -244,7 +256,7 @@ public:
         if (fileThread_.joinable()) fileThread_.join();
         if (vadThread_.joinable()) vadThread_.join();
         if (inferThread_.joinable()) inferThread_.join();
-        if (callback_) EmitStatus("已停止");
+        if (callback_) EmitStatus("已停止", Result::StatusPhase::Inactive);
     }
 
     void SetAutoTranslate(bool enabled) { autoTranslate_.store(enabled); }
@@ -259,10 +271,18 @@ private:
     void Emit(Result result) {
         if (callback_) callback_(std::move(result));
     }
-    void EmitStatus(const std::string& message) {
+    void EmitStatus(const std::string& message,
+                    Result::StatusPhase phase = Result::StatusPhase::Info) {
         Result result;
         result.type = Result::Type::Status;
         result.message = message;
+        result.phase = phase;
+        Emit(std::move(result));
+    }
+    void EmitPartial(const std::string& text) {
+        Result result;
+        result.type = Result::Type::Partial;
+        result.source = text;
         Emit(std::move(result));
     }
     void EmitSegment(const std::string& source, const std::string& target,
@@ -292,31 +312,48 @@ private:
                 audioQueue_.pop_front();
             }
             const float probability = vad_->Process(block.data(), block.size());
-            const bool speech = probability >= kVadThreshold;
+            // Hysteresis: once a segment is open, a brief dip below the start
+            // threshold must not cut the sentence. Keep the VAD state continuous
+            // so the probability is smoothed by the preceding audio.
+            const bool speech = inSpeech_.load()
+                                    ? probability >= kVadEndThreshold
+                                    : probability >= kVadStartThreshold;
             if (speech) {
-                if (!inSpeech_) {
+                if (!inSpeech_.load()) {
                     inSpeech_ = true;
                     speechBlocks_ = 0;
                     silenceBlocks_ = 0;
                     Log("VAD: speech start");
-                    // Keep a short pre-roll so the first syllable is not cut.
+                    // Moonshine pools 4 x 80-sample frames into one hidden state;
+                    // give it real left context instead of 100 ms of audio.
                     const size_t keep = std::min(segments_.size(), kPreRollSamples);
                     std::deque<float> fresh(segments_.end() - static_cast<long>(keep),
                                             segments_.end());
                     segments_.swap(fresh);
-                    vad_->ResetState();
-                    vad_->Process(block.data(), block.size());
                 }
                 segments_.insert(segments_.end(), block.begin(), block.end());
                 ++speechBlocks_;
                 silenceBlocks_ = 0;
-            } else if (inSpeech_) {
+                ++partialBlocks_;
+                if (partialBlocks_ >= kPartialBlocks &&
+                    segments_.size() >= kMinPartialSamples) {
+                    {
+                        std::lock_guard<std::mutex> guard(segmentMutex_);
+                        // Only the newest preview is useful; older snapshots
+                        // would only show stale, shorter text.
+                        partialQueue_.clear();
+                        partialQueue_.push_back({
+                            std::vector<float>(segments_.begin(), segments_.end()),
+                            std::chrono::steady_clock::now(), true});
+                    }
+                    segmentCv_.notify_all();
+                    partialBlocks_ = 0;
+                }
+                if (speechBlocks_ >= kMaxSpeechBlocks) FinishSegment();
+            } else if (inSpeech_.load()) {
                 segments_.insert(segments_.end(), block.begin(), block.end());
                 ++silenceBlocks_;
-                if (silenceBlocks_ >= kSilenceBlocks ||
-                    speechBlocks_ >= kMaxSpeechBlocks) {
-                    FinishSegment();
-                }
+                if (silenceBlocks_ >= kSilenceBlocks) FinishSegment();
             } else {
                 // Idle: keep only the pre-roll window.
                 segments_.insert(segments_.end(), block.begin(), block.end());
@@ -326,16 +363,26 @@ private:
     }
 
     void FinishSegment() {
-        const size_t useful = speechBlocks_ * Vad::kWindow;
-        const size_t total = segments_.size();
-        const size_t tail = std::min(total, useful + kPostRollSamples);
+        // `segments_` already holds pre-roll + speech + the hangover silence.
+        // The old code cut at speechBlocks * 512 + 60 ms and discarded most of
+        // that right context, which clipped word endings. Feed everything we
+        // buffered (bounded by the hard cap) to Moonshine.
+        const size_t speechBlocks = speechBlocks_;
+        const size_t cap = static_cast<size_t>(kMaxSpeechBlocks) * Vad::kWindow +
+                           kPreRollSamples + kPostRollSamples;
+        const size_t tail = std::min(segments_.size(), cap);
         std::vector<float> pcm(segments_.begin(), segments_.begin() + static_cast<long>(tail));
         segments_.clear();
         inSpeech_ = false;
         speechBlocks_ = 0;
         silenceBlocks_ = 0;
+        partialBlocks_ = 0;
         vad_->ResetState();
-        Log("VAD segment: blocks=" + std::to_string(speechBlocks_) +
+        {
+            std::lock_guard<std::mutex> guard(segmentMutex_);
+            partialQueue_.clear();
+        }
+        Log("VAD segment: blocks=" + std::to_string(speechBlocks) +
             " samples=" + std::to_string(pcm.size()));
         if (pcm.size() < kMinSpeechBlocks * Vad::kWindow) return;
         segmentCount_.fetch_add(1);
@@ -346,7 +393,7 @@ private:
                 ++dropCount_;
             }
             const auto timestamp = std::chrono::steady_clock::now();
-            segmentQueue_.push_back({std::move(pcm), timestamp});
+            segmentQueue_.push_back({std::move(pcm), timestamp, false});
         }
         segmentCv_.notify_all();
     }
@@ -354,20 +401,35 @@ private:
     void InferenceLoop() {
         while (true) {
             Segment segment;
+            bool isPartial = false;
             {
                 std::unique_lock<std::mutex> lock(segmentMutex_);
                 segmentCv_.wait(lock, [this] {
-                    return !segmentQueue_.empty() || !threadsRunning_;
+                    return !segmentQueue_.empty() || !partialQueue_.empty() ||
+                           !threadsRunning_;
                 });
-                if (!threadsRunning_ && segmentQueue_.empty()) break;
-                segment = std::move(segmentQueue_.front());
-                segmentQueue_.pop_front();
+                if (!threadsRunning_ && segmentQueue_.empty() && partialQueue_.empty())
+                    break;
+                // Previews are shorter to decode; let them overtake the queued
+                // final window so early text is not blocked behind a long ASR.
+                if (!partialQueue_.empty()) {
+                    segment = std::move(partialQueue_.front());
+                    partialQueue_.pop_front();
+                    isPartial = true;
+                } else {
+                    segment = std::move(segmentQueue_.front());
+                    segmentQueue_.pop_front();
+                }
             }
             const auto start = std::chrono::steady_clock::now();
             std::string text, language;
             double asrMs = 0.0, translateMs = 0.0;
             if (!asr_->Recognize(segment.pcm, text, language, asrMs)) {
-                EmitStatus("识别失败，请查看 vokonote.log");
+                // One bad segment is not a session failure: capture and the
+                // inference loop keep running for the following sentences.
+                Log("recognition failed for one segment; skipped");
+                EmitStatus("识别失败，已跳过该句（继续监听）",
+                           Result::StatusPhase::Active);
                 continue;
             }
             if (text.empty()) continue;
@@ -376,6 +438,10 @@ private:
             // showing it (or "translating" it) produces nonsense captions.
             if (language == "ja" || language == "ko" || language == "yue") {
                 Log("skip non-target language [" + language + "]: " + text);
+                continue;
+            }
+            if (isPartial) {
+                EmitPartial(text);
                 continue;
             }
             std::string translated;
@@ -396,6 +462,7 @@ private:
     struct Segment {
         std::vector<float> pcm;
         std::chrono::steady_clock::time_point captured;
+        bool partial = false;
     };
 
     std::unique_ptr<Vad> vad_;
@@ -419,11 +486,13 @@ private:
     std::mutex segmentMutex_;
     std::condition_variable segmentCv_;
     std::deque<Segment> segmentQueue_;
+    std::deque<Segment> partialQueue_;
     int dropCount_ = 0;
 
     std::deque<float> segments_;
     size_t speechBlocks_ = 0;
     size_t silenceBlocks_ = 0;
+    size_t partialBlocks_ = 0;
     std::thread vadThread_;
     std::thread inferThread_;
     std::thread fileThread_;
