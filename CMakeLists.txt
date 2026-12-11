@@ -23,6 +23,23 @@ endif()
 set(WUI_ROOT "D:/Cplusplus/Werfs" CACHE PATH "Root of the Werfs UI framework")
 
 # ---------------------------------------------------------------------------
+# Vendored SVG rasteriser (same wiring as the framework's own CMakeLists.txt).
+#
+# Werfs' Controls.cpp has included <lunasvg.h> since 0.14.2.0 (SvgImage), so a
+# consumer that compiles the framework sources must also build lunasvg and link it
+# into the framework target -- otherwise the target does not compile at all.
+# ---------------------------------------------------------------------------
+set(LUNASVG_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(PLUTOVG_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(LUNASVG_DISABLE_LOAD_SYSTEM_FONTS ON CACHE BOOL "" FORCE)
+set(PLUTOVG_DISABLE_FONT_FACE_CACHE_LOAD ON CACHE BOOL "" FORCE)
+add_subdirectory("${WUI_ROOT}/third_party/lunasvg" "${CMAKE_CURRENT_BINARY_DIR}/lunasvg" EXCLUDE_FROM_ALL)
+if(MSVC)
+    target_compile_options(lunasvg PRIVATE /W0)
+    target_compile_options(plutovg PRIVATE /W0)
+endif()
+
+# ---------------------------------------------------------------------------
 # Werfs framework (same source list as the framework's own CMakeLists.txt)
 # ---------------------------------------------------------------------------
 set(FRAMEWORK_SRC
@@ -59,10 +76,12 @@ target_include_directories(wui_framework PUBLIC
     ${WUI_ROOT}/framework/src/render
     ${WUI_ROOT}/framework/src/platform
 )
-target_link_libraries(wui_framework PUBLIC d2d1 dwrite windowscodecs ole32 version)
+target_link_libraries(wui_framework PUBLIC lunasvg d2d1 dwrite windowscodecs ole32 version)
 target_compile_definitions(wui_framework PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
 
-add_library(wui_render_d2d STATIC ${WUI_ROOT}/framework/src/render/D2DRender.cpp)
+add_library(wui_render_d2d STATIC
+    ${WUI_ROOT}/framework/src/render/D2DRender.cpp
+    ${WUI_ROOT}/framework/src/platform/AppWindowWin32.cpp)
 target_link_libraries(wui_render_d2d PUBLIC wui_framework d2d1 dwrite windowscodecs ole32)
 
 # ---------------------------------------------------------------------------
