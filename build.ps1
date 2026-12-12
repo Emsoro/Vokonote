@@ -18,7 +18,8 @@
 param(
     [ValidateSet('Debug', 'Release', 'RelWithDebInfo', 'MinSizeRel')]
     [string]$Config = 'Release',
-    [string]$WuiRoot = 'D:\Cplusplus\Werfs',
+    # Empty means "the sibling ../Werfs checkout"; -WuiRoot overrides it.
+    [string]$WuiRoot = '',
     [string]$Generator = 'Visual Studio 17 2022',
     [string]$Platform = 'x64',
     [string]$VcpkgRoot = $env:VCPKG_ROOT,
@@ -32,6 +33,9 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 $root = Split-Path -Parent $MyInvocation.MyCommand.Definition
+# Default is the sibling checkout; make it absolute so the script works from any cwd.
+if ([string]::IsNullOrWhiteSpace($WuiRoot)) { $WuiRoot = Join-Path $root '..\Werfs' }
+$WuiRoot = [System.IO.Path]::GetFullPath($WuiRoot)
 $buildDir = Join-Path $root 'build\release'
 $exeDir = Join-Path $root 'release'
 $exe = Join-Path $exeDir 'Vokonote.exe'
@@ -49,8 +53,23 @@ function Assert-LastExit([string]$step) {
 # ---------------------------------------------------------------------------
 # 前置检查
 # ---------------------------------------------------------------------------
+# CMake does not have to be installed system-wide: Visual Studio 2022 ships its own
+# copy (plus Ninja). Fall back to it when PATH has none.
 if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
-    throw '未找到 cmake，请安装 CMake 3.25+ 并加入 PATH。'
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $vsPath = $null
+    if (Test-Path $vswhere) {
+        $vsPath = & $vswhere -latest -products * `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    }
+    $vsCMakeBin = if ($vsPath) {
+        Join-Path $vsPath 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin'
+    } else { '' }
+    if (-not $vsCMakeBin -or -not (Test-Path (Join-Path $vsCMakeBin 'cmake.exe'))) {
+        throw '未找到 cmake：请安装 CMake 3.25+ 并加入 PATH，或安装带 C++ 工作负载的 Visual Studio 2022。'
+    }
+    $env:PATH = "$vsCMakeBin;$(Join-Path $vsPath 'Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja');$env:PATH"
+    Write-Host "使用 Visual Studio 自带 CMake：$vsCMakeBin" -ForegroundColor DarkGray
 }
 
 if (-not (Test-Path -LiteralPath $WuiRoot)) {

@@ -20,7 +20,10 @@ if(MSVC)
     add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 
-set(WUI_ROOT "D:/Cplusplus/Werfs" CACHE PATH "Root of the Werfs UI framework")
+# Default to the sibling Werfs checkout so the tree builds on any drive layout;
+# -DWUI_ROOT=... still overrides it (it is a CACHE entry).
+get_filename_component(_werfs_default "${CMAKE_CURRENT_SOURCE_DIR}/../Werfs" ABSOLUTE)
+set(WUI_ROOT "${_werfs_default}" CACHE PATH "Root of the Werfs UI framework")
 
 # ---------------------------------------------------------------------------
 # Vendored SVG rasteriser (same wiring as the framework's own CMakeLists.txt).
@@ -53,6 +56,10 @@ set(FRAMEWORK_SRC
     framework/src/core/Animation.cpp
     framework/src/core/VisualStates.cpp
     framework/src/core/TextInput.cpp
+    framework/src/core/TextBuffer.cpp
+    framework/src/core/Theme.cpp
+    framework/src/core/Highlight.cpp
+    framework/src/core/Navigation.cpp
     framework/src/mvvm/Binding.cpp
     framework/src/mvvm/Converters.cpp
     framework/src/waml/Diagnostics.cpp
