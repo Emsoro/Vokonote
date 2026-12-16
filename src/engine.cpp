@@ -84,16 +84,6 @@ TextKind ClassifyText(const std::string& text) {
     return kind;
 }
 
-// Each new sentence-ending punctuation in a partial transcript means a clause
-// just closed; that is the right moment to refresh the preview translation.
-size_t SentencePunctuationCount(const std::string& text) {
-    size_t count = 0;
-    for (unsigned char c : text) {
-        if (c == '.' || c == '!' || c == '?') ++count;
-    }
-    return count;
-}
-
 bool IsAsciiSpace(unsigned char c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r';
 }
@@ -254,7 +244,10 @@ public:
             }
             flush_.store(true);
             audioCv_.notify_all();
-            EmitStatus("测试音频播放完成", Result::StatusPhase::Inactive);
+            // The completion status is emitted by the inference thread once
+            // the final segments have been recognised and any stranded
+            // preview line has been flushed, so the UI does not look finished
+            // while captions are still arriving.
         });
         EmitStatus("正在播放测试音频…", Result::StatusPhase::Active);
         return true;
@@ -269,10 +262,12 @@ public:
         speechBlocks_ = 0;
         silenceBlocks_ = 0;
         partialBlocks_ = 0;
-        partialPunctCount_ = 0;
-        partialTranslatedLength_ = 0;
         committedChunks_.clear();
         lastPending_.clear();
+        activePreview_.clear();
+        lastPreviewSource_.clear();
+        lastPreviewTarget_.clear();
+        emittedSources_.clear();
         inSpeech_.store(false);
         dropCount_ = 0;
         flush_.store(false);
@@ -352,7 +347,33 @@ private:
         result.target = target;
         Emit(std::move(result));
     }
+    // Live preview refresh: show the English immediately and re-translate the
+    // Chinese whenever that English text actually changed. Previously the
+    // translation only refreshed when a new sentence punctuation appeared or
+    // the text grew by 100 chars, so the preview Chinese lagged behind.
+    void EmitPreview(const std::string& pending) {
+        const std::string text = TrimAscii(pending);
+        activePreview_ = text;
+        if (text != lastPreviewSource_) {
+            lastPreviewSource_ = text;
+            lastPreviewTarget_.clear();
+            if (!text.empty() && autoTranslate_.load()) {
+                const TextKind kind = ClassifyText(text);
+                if (kind.english && !kind.otherScript) {
+                    double translateMs = 0.0;
+                    if (!translator_->Translate(text, lastPreviewTarget_, translateMs)) {
+                        Log("partial translation failed: " + text);
+                        lastPreviewTarget_.clear();
+                    }
+                }
+            }
+        }
+        EmitPartial(text, lastPreviewTarget_);
+    }
     void ClearPartial() {
+        activePreview_.clear();
+        lastPreviewSource_.clear();
+        lastPreviewTarget_.clear();
         Result result;
         result.type = Result::Type::Partial;
         result.clearPreview = true;
@@ -360,6 +381,8 @@ private:
     }
     void EmitSegment(const std::string& source, const std::string& target,
                      double latency, int dropped) {
+        emittedSources_.push_back(source);
+        if (emittedSources_.size() > 8) emittedSources_.pop_front();
         Result result;
         result.type = Result::Type::Segment;
         result.source = source;
@@ -367,6 +390,39 @@ private:
         result.latencyMs = latency;
         result.dropped = dropped;
         Emit(std::move(result));
+    }
+
+    // At shutdown a complete preview sentence may never have been covered by
+    // a final VAD segment (the VAD closed on trailing silence). Promote it to
+    // a caption row so the last line is not stranded in the preview area.
+    void FlushPendingPreview() {
+        const std::string preview = TrimAscii(activePreview_);
+        Log("flush preview check: active=[" + preview + "] emitted=" +
+            std::to_string(emittedSources_.size()));
+        if (preview.empty()) return;
+        const std::string lowered = AsciiLower(preview);
+        for (const std::string& emitted : emittedSources_) {
+            const std::string key = AsciiLower(TrimAscii(emitted));
+            // Only skip when a caption already contains this whole sentence.
+            // A preview that is longer than the emitted fragment (e.g. the
+            // "every step..." tail the VAD cut short) must still be promoted.
+            if (!key.empty() && key.find(lowered) != std::string::npos) return;
+        }
+        std::string translated;
+        if (autoTranslate_.load()) {
+            const TextKind kind = ClassifyText(preview);
+            if (kind.english && !kind.otherScript) {
+                double translateMs = 0.0;
+                if (!translator_->Translate(preview, translated, translateMs)) {
+                    Log("final preview translation failed");
+                    translated.clear();
+                }
+            }
+        }
+        EmitSegment(preview, translated, 0.0, dropCount_);
+        activePreview_.clear();
+        lastPreviewSource_.clear();
+        lastPreviewTarget_.clear();
     }
 
     void VadLoop() {
@@ -379,6 +435,16 @@ private:
                 });
                 if ((!threadsRunning_ || flush_.load()) && audioQueue_.empty()) {
                     if (inSpeech_.load()) FinishSegment();
+                    // End of stream: wake the inference thread with a flush
+                    // marker so a preview line that never got a final VAD
+                    // segment is promoted to the caption list, not stranded.
+                    {
+                        std::lock_guard<std::mutex> guard(segmentMutex_);
+                        Segment done;
+                        done.flush = true;
+                        segmentQueue_.push_back(std::move(done));
+                    }
+                    segmentCv_.notify_all();
                     break;
                 }
                 block = std::move(audioQueue_.front());
@@ -451,8 +517,6 @@ private:
         speechBlocks_ = 0;
         silenceBlocks_ = 0;
         partialBlocks_ = 0;
-        partialPunctCount_ = 0;
-        partialTranslatedLength_ = 0;
         vad_->ResetState();
         {
             std::lock_guard<std::mutex> guard(segmentMutex_);
@@ -503,6 +567,16 @@ private:
                 }
             }
             const auto start = std::chrono::steady_clock::now();
+            if (segment.flush) {
+                // Ordered after the final VAD segment: if that segment already
+                // covered the tail, activePreview_ is empty and nothing extra
+                // is emitted; otherwise the stranded preview becomes a row.
+                FlushPendingPreview();
+                if (flush_.load()) {
+                    EmitStatus("测试音频播放完成", Result::StatusPhase::Inactive);
+                }
+                continue;
+            }
             std::string text, language;
             double asrMs = 0.0, translateMs = 0.0;
             if (!asr_->Recognize(segment.pcm, text, language, asrMs)) {
@@ -557,7 +631,7 @@ private:
                                         TrimAscii(lastPending_.substr(0, cut)) == chunk;
                     if (!stable) {
                         lastPending_ = pending;
-                        EmitPartial(pending, std::string());
+                        EmitPreview(pending);
                         continue;
                     }
                     std::string translated;
@@ -572,32 +646,24 @@ private:
                     }
                     committedChunks_.push_back(chunk);
                     lastPending_.clear();
-                    partialPunctCount_ = 0;
-                    partialTranslatedLength_ = 0;
                     const double totalMs = std::chrono::duration<double, std::milli>(
                         std::chrono::steady_clock::now() - start).count();
                     segmentCount_.fetch_add(1);
                     EmitSegment(chunk, translated, totalMs, dropCount_);
+                    // Keep showing whatever is left after the promoted clause.
+                    const std::string rest = TrimAscii(pending.substr(cut));
+                    if (rest.empty()) {
+                        activePreview_.clear();
+                        lastPreviewSource_.clear();
+                        lastPreviewTarget_.clear();
+                    } else {
+                        EmitPreview(rest);
+                    }
                     continue;
                 }
-                // Nothing stable enough to promote yet: keep a short preview.
-                const size_t punct = SentencePunctuationCount(pending);
-                const bool clauseReady = punct > partialPunctCount_ ||
-                                         pending.size() >= partialTranslatedLength_ + 100;
-                std::string translated;
-                if (autoTranslate_.load() && clauseReady) {
-                    const TextKind kind = ClassifyText(pending);
-                    if (kind.english && !kind.otherScript) {
-                        if (!translator_->Translate(pending, translated, translateMs)) {
-                            Log("partial translation failed: " + pending);
-                            translated.clear();
-                        }
-                    }
-                    partialTranslatedLength_ = pending.size();
-                }
-                partialPunctCount_ = punct;
+                // Nothing stable enough to promote yet: keep a live preview.
                 lastPending_ = pending;
-                EmitPartial(pending, translated);
+                EmitPreview(pending);
                 continue;
             }
             // The final window is authoritative; emit only text that was not
@@ -614,6 +680,9 @@ private:
                 ClearPartial();
                 continue;
             }
+            activePreview_.clear();
+            lastPreviewSource_.clear();
+            lastPreviewTarget_.clear();
             std::string translated;
             const TextKind kind = ClassifyText(finalSource);
             if (autoTranslate_.load() && kind.english && !kind.otherScript) {
@@ -626,12 +695,15 @@ private:
             segmentCount_.fetch_add(1);
             EmitSegment(finalSource, translated, totalMs, dropCount_);
         }
+        // Last preview may hold a complete sentence the VAD never finalised.
+        FlushPendingPreview();
     }
 
     struct Segment {
         std::vector<float> pcm;
         std::chrono::steady_clock::time_point captured;
         bool partial = false;
+        bool flush = false;
     };
 
     std::unique_ptr<Vad> vad_;
@@ -662,10 +734,12 @@ private:
     size_t speechBlocks_ = 0;
     size_t silenceBlocks_ = 0;
     size_t partialBlocks_ = 0;
-    size_t partialPunctCount_ = 0;
-    size_t partialTranslatedLength_ = 0;
     std::vector<std::string> committedChunks_;
     std::string lastPending_;
+    std::string activePreview_;
+    std::string lastPreviewSource_;
+    std::string lastPreviewTarget_;
+    std::deque<std::string> emittedSources_;
     std::thread vadThread_;
     std::thread inferThread_;
     std::thread fileThread_;

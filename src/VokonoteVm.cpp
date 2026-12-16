@@ -277,12 +277,13 @@ void VokonoteVm::AppendPreview(const it::Engine::Result& result) {
         for (size_t i = begin; i < lines.size(); ++i)
             partialEnglishLines_.push_back(lines[i]);
     }
-    // The engine only fills target when a new clause closed; avoid stacking
-    // the same translation on every later preview refresh.
+    // The engine re-translates the preview whenever its English text changes,
+    // so each target is a fresh translation of the whole visible preview.
+    // Replace the old Chinese instead of stacking stale lines on top of it.
     if (!target.empty() && target != lastPartialTranslation_) {
+        partialChineseLines_.clear();
         partialChineseLines_.push_back(target);
         lastPartialTranslation_ = target;
-        while (partialChineseLines_.size() > 2) partialChineseLines_.pop_front();
     }
     PartialEnText.Set(JoinLines(partialEnglishLines_));
     PartialZhText.Set(JoinLines(partialChineseLines_));

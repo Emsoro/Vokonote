@@ -26,14 +26,16 @@ constexpr int kMaxSourceLength = 512;
 constexpr int64_t kEos = 0;
 constexpr int64_t kDecoderStart = 65000; // Marian's pad token, per config.json
 
-// Greedy decoding on very short inputs can get stuck repeating one phrase
-// instead of emitting EOS. Detect a short cycle (up to 4 tokens) once it has
-// appeared three times, so "hello" yields "你好" rather than 64 copies of it.
+// Greedy decoding can get stuck repeating one phrase instead of emitting EOS
+// (e.g. "她们/她们/她们..." for a long clause). Detect a short cycle (up to
+// 4 tokens) once it has appeared four times. Requiring four cycles - not
+// three - avoids mistaking legitimate short repeats ("very, very") for a
+// loop, while still stopping a real degeneracy after only a few tokens.
 size_t RepetitionPeriod(const std::vector<int64_t>& generated) {
     const size_t count = generated.size();
-    for (size_t period = 1; period <= 4 && period * 3 <= count; ++period) {
+    for (size_t period = 1; period <= 4 && period * 4 <= count; ++period) {
         bool repeated = true;
-        for (size_t i = count - period * 2; i + period <= count; ++i) {
+        for (size_t i = count - period * 3; i + period <= count; ++i) {
             if (generated[i] != generated[i - period]) {
                 repeated = false;
                 break;
@@ -252,15 +254,14 @@ public:
             token = best;
             if (token == kEos) break;
             generated.push_back(token);
-            // The cycle guard exists for very short prompts that never emit EOS.
-            // On a long caption it mistakes legitimate repeated phrases for a
-            // loop and cuts off the final clause, so only apply it there.
-            if (length <= 32) {
-                if (const size_t period = RepetitionPeriod(generated); period > 0) {
-                    // Keep one copy of the cycle and drop the repeated ones.
-                    generated.resize(generated.size() - period * 2);
-                    break;
-                }
+            // Stop a decoding loop for any input length. Short prompts used to
+            // be the only guarded case, but long chunks can also degenerate
+            // into "她们/她们/她们..." and run to the step cap. Requiring four
+            // identical cycles keeps genuine short repeats intact; on trigger
+            // drop the extra cycles but keep one copy so the phrase is not lost.
+            if (const size_t period = RepetitionPeriod(generated); period > 0) {
+                generated.resize(generated.size() - period * 3);
+                break;
             }
 
             const size_t nextDecoderChunk =

@@ -260,7 +260,7 @@
         </StackPanel>
         <StackPanel Grid.Column="1" Spacing="3" Margin="20,0,0,0">
           <TextBlock Text="实时预览" Style="{StaticResource StatLabel}"/>
-          <TextBlock Text="{Binding PartialEnText}" FontSize="12" Foreground="{StaticResource DeepGreen}"
+          <TextBlock Text="{Binding PartialEnText}" FontSize="14" Foreground="{StaticResource DeepGreen}"
                      TextWrapping="Wrap" Visibility="{Binding HasPartial, Converter=BoolToVisibility}"/>
           <TextBlock Text="{Binding PartialZhText}" FontSize="14" Foreground="{StaticResource DeepGreen}"
                      FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,3,0,0"
