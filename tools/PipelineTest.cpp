@@ -70,7 +70,14 @@ int main(int argc, char** argv) {
                 if (result.type == it::Engine::Result::Type::Status) {
                     std::printf("[STATUS] %s\n", result.message.c_str());
                 } else if (result.type == it::Engine::Result::Type::Partial) {
-                    std::printf("[PARTIAL] %s\n", result.source.c_str());
+                    if (result.clearPreview) {
+                        std::printf("[PARTIAL-CLEAR]\n");
+                    } else {
+                        std::printf("[PARTIAL] %s", result.source.c_str());
+                        if (!result.target.empty())
+                            std::printf(" | ZH=%s", result.target.c_str());
+                        std::printf("\n");
+                    }
                 } else {
                     std::printf("[SEGMENT] src=%s\n[TRANSLATION] %s\n",
                                 result.source.c_str(), result.target.c_str());
@@ -80,13 +87,25 @@ int main(int argc, char** argv) {
         std::printf("StartFile=%d error=[%s]\n", started ? 1 : 0, error.c_str());
         std::fflush(stdout);
         if (started) {
-            for (int second = 0; second < 14; ++second) {
-                std::this_thread::sleep_for(std::chrono::seconds(1));
-                std::printf("[INFO] t=%ds level=%.3f segments=%d\n", second,
-                            engine.CurrentLevel(), engine.SegmentCount());
-                std::fflush(stdout);
+            std::vector<float> pcm;
+            int sampleRate = 0;
+            double waitSeconds = 36.0;
+            if (ReadFloatWav(wavPath, pcm, sampleRate) && sampleRate > 0 &&
+                !pcm.empty()) {
+                waitSeconds = std::max(
+                    36.0, static_cast<double>(pcm.size()) / sampleRate + 8.0);
             }
-            std::this_thread::sleep_for(std::chrono::seconds(22));
+            std::printf("[INFO] wait=%.1fs\n", waitSeconds);
+            std::fflush(stdout);
+            const int waitSec = static_cast<int>(waitSeconds + 0.999);
+            for (int second = 1; second <= waitSec; ++second) {
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+                if (second <= 14 || second % 10 == 0 || second == waitSec) {
+                    std::printf("[INFO] t=%ds level=%.3f segments=%d\n", second,
+                                engine.CurrentLevel(), engine.SegmentCount());
+                    std::fflush(stdout);
+                }
+            }
             std::printf("[INFO] segments=%d level=%.3f\n", engine.SegmentCount(),
                         engine.CurrentLevel());
             std::fflush(stdout);

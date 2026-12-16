@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <utility>
 #include <vector>
 
 namespace it {
@@ -17,7 +18,10 @@ constexpr int kLayers = 6;
 constexpr int kHeads = 8;
 constexpr int kHeadDim = 64;
 constexpr int kHidden = 512;
-constexpr int kMaxLength = 128;
+// Final VAD windows can produce long captions. The decoder has 512 position
+// slots; 256 generation steps keeps those captions complete without truncating
+// the last clause at the former 128-token cap.
+constexpr int kMaxLength = 256;
 constexpr int kMaxSourceLength = 512;
 constexpr int64_t kEos = 0;
 constexpr int64_t kDecoderStart = 65000; // Marian's pad token, per config.json
@@ -38,6 +42,70 @@ size_t RepetitionPeriod(const std::vector<int64_t>& generated) {
         if (repeated) return period;
     }
     return 0;
+}
+
+bool IsSpace(unsigned char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+std::string Trim(const std::string& text) {
+    size_t first = 0;
+    while (first < text.size() && IsSpace(static_cast<unsigned char>(text[first])))
+        ++first;
+    size_t last = text.size();
+    while (last > first && IsSpace(static_cast<unsigned char>(text[last - 1])))
+        --last;
+    return text.substr(first, last - first);
+}
+
+// Long ASR captions often arrive without punctuation. The translation model
+// can emit EOS early on such an input and silently drop the final clause.
+// Sentence punctuation and ~40-word windows keep every chunk in the range the
+// model translates reliably.
+std::vector<std::string> SplitForTranslation(const std::string& text) {
+    constexpr size_t kMaxWords = 40;
+    constexpr size_t kMaxChars = 240;
+    std::vector<std::string> chunks;
+    std::string current;
+    size_t words = 0;
+    auto flush = [&]() {
+        const std::string piece = Trim(current);
+        if (!piece.empty()) chunks.push_back(piece);
+        current.clear();
+        words = 0;
+    };
+    for (size_t i = 0; i < text.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        if (!IsSpace(c) && (i == 0 || IsSpace(static_cast<unsigned char>(text[i - 1]))))
+            ++words;
+        current.push_back(text[i]);
+        const bool boundary = c == '.' || c == '!' || c == '?' || c == ';';
+        if (boundary || words >= kMaxWords || current.size() >= kMaxChars) flush();
+    }
+    flush();
+    return chunks;
+}
+
+bool HasSentenceEnding(const std::string& text) {
+    if (text.empty()) return false;
+    const unsigned char c = static_cast<unsigned char>(text.back());
+    if (c == '.' || c == '!' || c == '?' || c == ';') return true;
+    const auto endsWith = [&](const char* bytes, size_t size) {
+        return text.size() >= size &&
+               text.compare(text.size() - size, size, bytes) == 0;
+    };
+    return endsWith("\xE3\x80\x82", 3) || endsWith("\xEF\xBC\x81", 3) ||
+           endsWith("\xEF\xBC\x9F", 3) || endsWith("\xEF\xBC\x9B", 3);
+}
+
+std::string JoinTranslations(const std::vector<std::string>& parts) {
+    std::string result;
+    for (const std::string& part : parts) {
+        if (part.empty()) continue;
+        if (!result.empty() && !HasSentenceEnding(result)) result += "。";
+        result += part;
+    }
+    return result;
 }
 
 } // namespace
@@ -62,6 +130,23 @@ public:
                    double& elapsedMs) {
         if (!encoder_ || !decoder_ || english.empty()) return false;
         const auto start = std::chrono::steady_clock::now();
+        const std::vector<std::string> chunks = SplitForTranslation(english);
+        if (chunks.empty()) return false;
+        std::vector<std::string> parts;
+        parts.reserve(chunks.size());
+        for (const std::string& chunk : chunks) {
+            std::string part;
+            if (!TranslateChunk(chunk, part)) return false;
+            parts.push_back(std::move(part));
+        }
+        chinese = JoinTranslations(parts);
+        elapsedMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start).count();
+        return true;
+    }
+
+    bool TranslateChunk(const std::string& english, std::string& chinese) {
+        if (!encoder_ || !decoder_ || english.empty()) return false;
         const std::vector<int64_t> inputIds = source_.Encode(english);
         const int64_t length = static_cast<int64_t>(inputIds.size());
         if (length > kMaxSourceLength) return false;
@@ -167,10 +252,15 @@ public:
             token = best;
             if (token == kEos) break;
             generated.push_back(token);
-            if (const size_t period = RepetitionPeriod(generated); period > 0) {
-                // Keep one copy of the cycle and drop the repeated ones.
-                generated.resize(generated.size() - period * 2);
-                break;
+            // The cycle guard exists for very short prompts that never emit EOS.
+            // On a long caption it mistakes legitimate repeated phrases for a
+            // loop and cuts off the final clause, so only apply it there.
+            if (length <= 32) {
+                if (const size_t period = RepetitionPeriod(generated); period > 0) {
+                    // Keep one copy of the cycle and drop the repeated ones.
+                    generated.resize(generated.size() - period * 2);
+                    break;
+                }
             }
 
             const size_t nextDecoderChunk =
@@ -192,8 +282,6 @@ public:
         }
 
         chinese = target_.Decode(generated);
-        elapsedMs = std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - start).count();
         return true;
     }
 

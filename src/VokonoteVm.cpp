@@ -43,6 +43,21 @@ bool ContainsChinese(const std::wstring& text) {
     return false;
 }
 
+std::wstring MatchKey(const std::wstring& text) {
+    std::wstring result;
+    bool pendingSpace = false;
+    for (wchar_t ch : text) {
+        if (ch == L' ' || ch == L'\t' || ch == L'\n' || ch == L'\r') {
+            pendingSpace = !result.empty();
+            continue;
+        }
+        if (pendingSpace) { result.push_back(L' '); pendingSpace = false; }
+        if (ch >= L'A' && ch <= L'Z') ch += L'a' - L'A';
+        result.push_back(ch);
+    }
+    return result;
+}
+
 // Mirrors the framework TextBlock's greedy wrap so a row height can be derived
 // from the same line breaks the paint code will use.
 size_t WrappedLineCount(const std::wstring& text, float fontSize, int weight, float maxWidth) {
@@ -109,7 +124,8 @@ VokonoteVm::VokonoteVm(bool loadInBackground)
     Make("SourceText", SourceText);
     Make("TargetText", TargetText);
     Make("CaptionText", CaptionText);
-    Make("PartialText", PartialText);
+    Make("PartialEnText", PartialEnText);
+    Make("PartialZhText", PartialZhText);
     Make("HasPartial", HasPartial);
     Make("Detail", Detail);
     Make("ToggleText", ToggleText);
@@ -208,11 +224,69 @@ void VokonoteVm::InitializeEngine() {
     PostResult(std::move(result));
 }
 
-void VokonoteVm::ClearPartial() {
-    if (HasPartial.Get()) {
-        PartialText.Set(L"");
-        HasPartial.Set(false);
+std::vector<std::wstring> VokonoteVm::SplitSentences(const std::wstring& text) {
+    std::vector<std::wstring> pieces;
+    std::wstring current;
+    for (wchar_t c : text) {
+        current.push_back(c);
+        if (c == L'.' || c == L'!' || c == L'?') {
+            const size_t end = current.find_last_not_of(L" \t\r\n");
+            if (end != std::wstring::npos) pieces.push_back(current.substr(0, end + 1));
+            current.clear();
+        }
     }
+    const size_t end = current.find_last_not_of(L" \t\r\n");
+    if (end != std::wstring::npos) pieces.push_back(current.substr(0, end + 1));
+
+    // Let the text control wrap at its real width. Forcing a break every ten
+    // words split clauses in the middle and made the preview look truncated.
+    return pieces;
+}
+
+std::wstring VokonoteVm::JoinLines(const std::deque<std::wstring>& lines) {
+    std::wstring out;
+    for (const auto& line : lines) {
+        if (!out.empty()) out += L"\n";
+        out += line;
+    }
+    return out;
+}
+
+void VokonoteVm::ClearPartial() {
+    partialEnglishLines_.clear();
+    partialChineseLines_.clear();
+    partialSource_.clear();
+    lastPartialTranslation_.clear();
+    PartialEnText.Set(L"");
+    PartialZhText.Set(L"");
+    HasPartial.Set(false);
+}
+
+void VokonoteVm::AppendPreview(const it::Engine::Result& result) {
+    if (result.clearPreview) {
+        ClearPartial();
+        return;
+    }
+    const std::wstring source = it::Utf8ToWide(result.source);
+    const std::wstring target = it::Utf8ToWide(result.target);
+    if (!source.empty()) partialSource_ = source;
+    if (!partialSource_.empty()) {
+        const auto lines = SplitSentences(partialSource_);
+        partialEnglishLines_.clear();
+        const size_t begin = lines.size() > 4 ? lines.size() - 4 : 0;
+        for (size_t i = begin; i < lines.size(); ++i)
+            partialEnglishLines_.push_back(lines[i]);
+    }
+    // The engine only fills target when a new clause closed; avoid stacking
+    // the same translation on every later preview refresh.
+    if (!target.empty() && target != lastPartialTranslation_) {
+        partialChineseLines_.push_back(target);
+        lastPartialTranslation_ = target;
+        while (partialChineseLines_.size() > 2) partialChineseLines_.pop_front();
+    }
+    PartialEnText.Set(JoinLines(partialEnglishLines_));
+    PartialZhText.Set(JoinLines(partialChineseLines_));
+    HasPartial.Set(!partialEnglishLines_.empty() || !partialChineseLines_.empty());
 }
 
 void VokonoteVm::UpdateCaptionItemHeight() {
@@ -311,8 +385,7 @@ bool VokonoteVm::DrainResults() {
             }
             }
         } else if (result.type == it::Engine::Result::Type::Partial) {
-            PartialText.Set(it::Utf8ToWide(result.source));
-            HasPartial.Set(true);
+            AppendPreview(result);
         } else {
             ClearPartial();
             const std::wstring source = it::Utf8ToWide(result.source);
@@ -363,6 +436,27 @@ bool VokonoteVm::DrainResults() {
             // new rows while the reader is still parked at the bottom.
             auto items = std::static_pointer_cast<wui::ObservableList<CaptionRow>>(Captions.Get());
             if (items && hasVisibleText) {
+                // A later ASR window often revises the tail of what was just
+                // promoted. Replace those few rows instead of stacking an old
+                // and a corrected version of the same sentence.
+                const std::wstring matchKey = MatchKey(sourceIsChinese ? zhText : enText);
+                if (matchKey.size() >= 12) {
+                    size_t replaceFrom = items->Count();
+                    const size_t lookBack = std::min<size_t>(5, items->Count());
+                    for (size_t i = 0; i < lookBack; ++i) {
+                        const size_t index = items->Count() - 1 - i;
+                        auto oldRow = items->At(index);
+                        if (!oldRow) break;
+                        const std::wstring oldKey =
+                            MatchKey(sourceIsChinese ? oldRow->Zh.Get() : oldRow->En.Get());
+                        if (oldKey.size() >= 12 &&
+                            matchKey.find(oldKey) != std::wstring::npos) {
+                            replaceFrom = index;
+                        }
+                    }
+                    while (items->Count() > replaceFrom)
+                        items->RemoveAt(items->Count() - 1);
+                }
                 if (items->Count() > 0) {
                     auto previous = items->At(items->Count() - 1);
                     if (previous) previous->IsLatest.Set(false);

@@ -22,6 +22,7 @@ public:
         std::string target;   // translated Chinese
         std::string message;  // status text
         StatusPhase phase = StatusPhase::Info;
+        bool clearPreview = false;  // ask the UI to drop the live preview
         double latencyMs = 0.0;
         int dropped = 0;
     };

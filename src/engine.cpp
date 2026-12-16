@@ -28,14 +28,14 @@ namespace {
 // low for a while, and let the model see the natural silence around it.
 constexpr float kVadStartThreshold = 0.50f;
 constexpr float kVadEndThreshold = 0.35f;
-constexpr size_t kSilenceBlocks = 38;   // ~1.2 s: only a real pause ends a short segment
-constexpr size_t kMinSpeechBlocks = 6;  // ~192 ms; very short slices are often misrecognised
-constexpr size_t kMaxSpeechBlocks = 500; // ~16 s: prefer whole clauses over mid-sentence cuts
-constexpr size_t kPreRollSamples = 9600;  // 600 ms left context at 16 kHz
+constexpr size_t kSilenceBlocks = 6;    // ~0.2 s: commit at natural pauses
+constexpr size_t kMinSpeechBlocks = 48; // ~1.5 s; do not cut a sentence into tiny rows
+constexpr size_t kMaxSpeechBlocks = 1250; // ~40 s: previews cover latency, finals avoid hard cuts
+constexpr size_t kPreRollSamples = 2560;  // 160 ms left context at 16 kHz
 constexpr size_t kPostRollSamples = 6400; // 400 ms right context
 constexpr size_t kMaxQueue = 3;
 // Long final windows keep accuracy; short snapshots give the user early text.
-constexpr size_t kPartialBlocks = 48;        // ~1.5 s of speech between previews
+constexpr size_t kPartialBlocks = 32;        // ~1 s of speech between previews
 constexpr size_t kMinPartialSamples = 16000; // do not preview anything shorter than 1 s
 
 // Make-up gain for quiet capture devices. Fbank scales float samples by 32768
@@ -82,6 +82,68 @@ TextKind ClassifyText(const std::string& text) {
     }
     kind.english = letters >= 2;
     return kind;
+}
+
+// Each new sentence-ending punctuation in a partial transcript means a clause
+// just closed; that is the right moment to refresh the preview translation.
+size_t SentencePunctuationCount(const std::string& text) {
+    size_t count = 0;
+    for (unsigned char c : text) {
+        if (c == '.' || c == '!' || c == '?') ++count;
+    }
+    return count;
+}
+
+bool IsAsciiSpace(unsigned char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+std::string TrimAscii(const std::string& text) {
+    size_t first = 0;
+    while (first < text.size() &&
+           IsAsciiSpace(static_cast<unsigned char>(text[first]))) ++first;
+    size_t last = text.size();
+    while (last > first &&
+           IsAsciiSpace(static_cast<unsigned char>(text[last - 1]))) --last;
+    return text.substr(first, last - first);
+}
+
+std::string AsciiLower(const std::string& text) {
+    std::string result = text;
+    for (char& c : result) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return result;
+}
+
+// Promote only a complete sentence. Cutting an unpunctuated run at a fixed
+// character count raced with ASR revisions and produced duplicate rows.
+size_t CommitBoundary(const std::string& text) {
+    constexpr size_t kMinChars = 20;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        if (c != '.' && c != '!' && c != '?') continue;
+        size_t end = i + 1;
+        while (end < text.size() &&
+               IsAsciiSpace(static_cast<unsigned char>(text[end]))) ++end;
+        if (end >= kMinChars) return end;
+    }
+    return std::string::npos;
+}
+
+// ASR can revise a later sentence. Keep every committed clause separately and
+// re-anchor on the newest one that still appears in the transcript, so a
+// rewritten clause does not force the whole utterance to be emitted again.
+size_t FindCommittedTail(const std::string& text,
+                         const std::vector<std::string>& committed) {
+    const std::string lowered = AsciiLower(text);
+    for (auto it = committed.rbegin(); it != committed.rend(); ++it) {
+        const std::string key = AsciiLower(*it);
+        if (key.empty()) continue;
+        const size_t pos = lowered.rfind(key);
+        if (pos != std::string::npos) return pos + it->size();
+    }
+    return 0;
 }
 
 // Minimal reader for 16 kHz float32 WAV (the diagnostic audio fixture).
@@ -207,6 +269,10 @@ public:
         speechBlocks_ = 0;
         silenceBlocks_ = 0;
         partialBlocks_ = 0;
+        partialPunctCount_ = 0;
+        partialTranslatedLength_ = 0;
+        committedChunks_.clear();
+        lastPending_.clear();
         inSpeech_.store(false);
         dropCount_ = 0;
         flush_.store(false);
@@ -279,10 +345,17 @@ private:
         result.phase = phase;
         Emit(std::move(result));
     }
-    void EmitPartial(const std::string& text) {
+    void EmitPartial(const std::string& text, const std::string& target) {
         Result result;
         result.type = Result::Type::Partial;
         result.source = text;
+        result.target = target;
+        Emit(std::move(result));
+    }
+    void ClearPartial() {
+        Result result;
+        result.type = Result::Type::Partial;
+        result.clearPreview = true;
         Emit(std::move(result));
     }
     void EmitSegment(const std::string& source, const std::string& target,
@@ -353,7 +426,8 @@ private:
             } else if (inSpeech_.load()) {
                 segments_.insert(segments_.end(), block.begin(), block.end());
                 ++silenceBlocks_;
-                if (silenceBlocks_ >= kSilenceBlocks) FinishSegment();
+                if (silenceBlocks_ >= kSilenceBlocks &&
+                    speechBlocks_ >= kMinSpeechBlocks) FinishSegment();
             } else {
                 // Idle: keep only the pre-roll window.
                 segments_.insert(segments_.end(), block.begin(), block.end());
@@ -377,6 +451,8 @@ private:
         speechBlocks_ = 0;
         silenceBlocks_ = 0;
         partialBlocks_ = 0;
+        partialPunctCount_ = 0;
+        partialTranslatedLength_ = 0;
         vad_->ResetState();
         {
             std::lock_guard<std::mutex> guard(segmentMutex_);
@@ -384,8 +460,12 @@ private:
         }
         Log("VAD segment: blocks=" + std::to_string(speechBlocks) +
             " samples=" + std::to_string(pcm.size()));
-        if (pcm.size() < kMinSpeechBlocks * Vad::kWindow) return;
-        segmentCount_.fetch_add(1);
+        if (pcm.size() < kMinSpeechBlocks * Vad::kWindow) {
+            // Nothing will be emitted for this utterance; do not leave the
+            // short-window preview hanging on screen.
+            ClearPartial();
+            return;
+        }
         {
             std::lock_guard<std::mutex> guard(segmentMutex_);
             if (segmentQueue_.size() >= kMaxQueue) {
@@ -410,15 +490,16 @@ private:
                 });
                 if (!threadsRunning_ && segmentQueue_.empty() && partialQueue_.empty())
                     break;
-                // Previews are shorter to decode; let them overtake the queued
-                // final window so early text is not blocked behind a long ASR.
-                if (!partialQueue_.empty()) {
+                // A finished VAD window is a caption row the user is waiting
+                // for; let it land before the next preview so text does not
+                // appear stuck in the preview area.
+                if (!segmentQueue_.empty()) {
+                    segment = std::move(segmentQueue_.front());
+                    segmentQueue_.pop_front();
+                } else {
                     segment = std::move(partialQueue_.front());
                     partialQueue_.pop_front();
                     isPartial = true;
-                } else {
-                    segment = std::move(segmentQueue_.front());
-                    segmentQueue_.pop_front();
                 }
             }
             const auto start = std::chrono::steady_clock::now();
@@ -428,34 +509,122 @@ private:
                 // One bad segment is not a session failure: capture and the
                 // inference loop keep running for the following sentences.
                 Log("recognition failed for one segment; skipped");
+                if (!isPartial) {
+                    committedChunks_.clear();
+                    lastPending_.clear();
+                    ClearPartial();
+                }
                 EmitStatus("识别失败，已跳过该句（继续监听）",
                            Result::StatusPhase::Active);
                 continue;
             }
-            if (text.empty()) continue;
+            if (text.empty()) {
+                if (!isPartial) {
+                    committedChunks_.clear();
+                    lastPending_.clear();
+                    ClearPartial();
+                }
+                continue;
+            }
             // This build is English -> Chinese. A ja/ko/yue tag on microphone
             // audio is almost always a misrecognition of short/noisy slices;
             // showing it (or "translating" it) produces nonsense captions.
             if (language == "ja" || language == "ko" || language == "yue") {
                 Log("skip non-target language [" + language + "]: " + text);
+                if (!isPartial) {
+                    committedChunks_.clear();
+                    lastPending_.clear();
+                    ClearPartial();
+                }
                 continue;
             }
             if (isPartial) {
-                EmitPartial(text);
+                const size_t tail = FindCommittedTail(text, committedChunks_);
+                if (!committedChunks_.empty() && tail == 0) {
+                    // The recogniser rewrote the committed prefix. Keep the
+                    // previous preview instead of showing already listed text.
+                    continue;
+                }
+                const std::string pending = text.substr(tail);
+                const size_t cut = CommitBoundary(pending);
+                if (cut != std::string::npos && cut >= 20) {
+                    const std::string chunk = TrimAscii(pending.substr(0, cut));
+                    // Only promote a clause that survived the previous preview
+                    // snapshot unchanged; freshly emitted text is often revised
+                    // one second later.
+                    const bool stable = !chunk.empty() &&
+                                        lastPending_.size() >= cut &&
+                                        TrimAscii(lastPending_.substr(0, cut)) == chunk;
+                    if (!stable) {
+                        lastPending_ = pending;
+                        EmitPartial(pending, std::string());
+                        continue;
+                    }
+                    std::string translated;
+                    if (autoTranslate_.load()) {
+                        const TextKind kind = ClassifyText(chunk);
+                        if (kind.english && !kind.otherScript) {
+                            if (!translator_->Translate(chunk, translated, translateMs)) {
+                                Log("clause translation failed: " + chunk);
+                                translated.clear();
+                            }
+                        }
+                    }
+                    committedChunks_.push_back(chunk);
+                    lastPending_.clear();
+                    partialPunctCount_ = 0;
+                    partialTranslatedLength_ = 0;
+                    const double totalMs = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - start).count();
+                    segmentCount_.fetch_add(1);
+                    EmitSegment(chunk, translated, totalMs, dropCount_);
+                    continue;
+                }
+                // Nothing stable enough to promote yet: keep a short preview.
+                const size_t punct = SentencePunctuationCount(pending);
+                const bool clauseReady = punct > partialPunctCount_ ||
+                                         pending.size() >= partialTranslatedLength_ + 100;
+                std::string translated;
+                if (autoTranslate_.load() && clauseReady) {
+                    const TextKind kind = ClassifyText(pending);
+                    if (kind.english && !kind.otherScript) {
+                        if (!translator_->Translate(pending, translated, translateMs)) {
+                            Log("partial translation failed: " + pending);
+                            translated.clear();
+                        }
+                    }
+                    partialTranslatedLength_ = pending.size();
+                }
+                partialPunctCount_ = punct;
+                lastPending_ = pending;
+                EmitPartial(pending, translated);
+                continue;
+            }
+            // The final window is authoritative; emit only text that was not
+            // already promoted from a stable clause in the preview.
+            const size_t tail = FindCommittedTail(text, committedChunks_);
+            const std::string finalSource =
+                (committedChunks_.empty() || tail == 0) ? text : text.substr(tail);
+            if (!committedChunks_.empty() && tail == 0) {
+                Log("final transcript revised committed clauses; emitting full sentence");
+            }
+            committedChunks_.clear();
+            lastPending_.clear();
+            if (finalSource.empty()) {
+                ClearPartial();
                 continue;
             }
             std::string translated;
-            const TextKind kind = ClassifyText(text);
+            const TextKind kind = ClassifyText(finalSource);
             if (autoTranslate_.load() && kind.english && !kind.otherScript) {
-                if (!translator_->Translate(text, translated, translateMs)) {
-                    Log("translation failed: " + text);
+                if (!translator_->Translate(finalSource, translated, translateMs)) {
+                    Log("translation failed: " + finalSource);
                 }
             }
-            // A Chinese (or non-English) utterance has no translation line;
-            // leaving it empty prevents the "Chinese shown twice" symptom.
             const double totalMs = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - start).count();
-            EmitSegment(text, translated, totalMs, dropCount_);
+            segmentCount_.fetch_add(1);
+            EmitSegment(finalSource, translated, totalMs, dropCount_);
         }
     }
 
@@ -493,6 +662,10 @@ private:
     size_t speechBlocks_ = 0;
     size_t silenceBlocks_ = 0;
     size_t partialBlocks_ = 0;
+    size_t partialPunctCount_ = 0;
+    size_t partialTranslatedLength_ = 0;
+    std::vector<std::string> committedChunks_;
+    std::string lastPending_;
     std::thread vadThread_;
     std::thread inferThread_;
     std::thread fileThread_;

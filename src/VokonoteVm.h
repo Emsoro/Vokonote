@@ -52,7 +52,8 @@ public:
     wui::ObservableProperty<std::wstring> SourceText{"SourceText", L""};
     wui::ObservableProperty<std::wstring> TargetText{"TargetText", L""};
     wui::ObservableProperty<std::wstring> CaptionText{"CaptionText", L""};
-    wui::ObservableProperty<std::wstring> PartialText{"PartialText", L""};
+    wui::ObservableProperty<std::wstring> PartialEnText{"PartialEnText", L""};
+    wui::ObservableProperty<std::wstring> PartialZhText{"PartialZhText", L""};
     wui::ObservableProperty<bool> HasPartial{"HasPartial", false};
     wui::ObservableProperty<std::wstring> Detail{"Detail", L""};
     wui::ObservableProperty<std::wstring> ToggleText{"ToggleText", L"开始监听"};
@@ -94,6 +95,9 @@ private:
     void OnAutoTranslateChanged(const wui::Value& value);
     void UpdateCaptionItemHeight();
     void ClearPartial();
+    void AppendPreview(const it::Engine::Result& result);
+    static std::vector<std::wstring> SplitSentences(const std::wstring& text);
+    static std::wstring JoinLines(const std::deque<std::wstring>& lines);
     void LogCaptionState(const char* event) const;
     void InitializeEngine();
 
@@ -106,6 +110,11 @@ private:
     std::wstring sourceLog_;
     std::wstring targetLog_;
     std::wstring captionLog_;
+    // Live preview: up to 4 English clauses and 2 Chinese translations.
+    std::deque<std::wstring> partialEnglishLines_;
+    std::deque<std::wstring> partialChineseLines_;
+    std::wstring partialSource_;
+    std::wstring lastPartialTranslation_;
     // Sticky follow: only auto-scroll when the reader is already at the bottom.
     // A wheel/drag away detaches; returning to the bottom re-attaches.
     bool followCaptionEnd_ = true;

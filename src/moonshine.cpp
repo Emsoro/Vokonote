@@ -22,7 +22,10 @@ constexpr int kHeads = 10;
 constexpr int kHeadDim = 64;
 constexpr int64_t kBos = 1;
 constexpr int64_t kEos = 2;
-constexpr int kMaxTokens = 128;
+// A 44 s caption is ~150-180 Moonshine tokens; 128 used to hard-truncate the
+// tail ("...their k"). The streaming-medium decoder uses RoPE, so it is not
+// bounded to 128 positions. Leave generous headroom for long finals.
+constexpr int kMaxTokens = 512;
 
 struct Kv {
     std::vector<int64_t> shape;
@@ -244,6 +247,8 @@ bool Moonshine::Recognize(const std::vector<float>& pcm, std::string& text,
             }
         }
 
+        Log("moonshine: generated " + std::to_string(generated.size()) +
+            " tokens (cap " + std::to_string(kMaxTokens) + ")");
         text = DecodeTokens(generated, impl_->vocab);
         language = "en";
         elapsedMs = std::chrono::duration<double, std::milli>(
